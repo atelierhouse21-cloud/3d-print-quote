@@ -3,8 +3,9 @@ import { useState, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
-import { METHODS, krw, calcDays, COURIERS, normalizeSettings, defaultMethodCfg, DEFAULT_DENSITY, DEFAULT_COEFF, RETENTION_MS , priceBreakdown, normalizeShippingTiers, DEFAULT_SHIPPING_TIERS, freeShipThreshold} from '@/lib/constants'
-import type { Quote, PrintOptions, MethodCfg, MaterialCfg, QualityCfg, ShippingTier } from '@/lib/constants'
+import { METHODS, krw, calcDays, COURIERS, normalizeSettings, defaultMethodCfg, DEFAULT_DENSITY, DEFAULT_COEFF, RETENTION_MS , priceBreakdown, normalizeShippingTiers, DEFAULT_SHIPPING_TIERS, freeShipThreshold, DEFAULT_MESH_CHECK, normalizeMeshCheck} from '@/lib/constants'
+import type { Quote, PrintOptions, MethodCfg, MaterialCfg, QualityCfg, ShippingTier, MeshCheckCfg } from '@/lib/constants'
+import { parseStepToTriangleSoup } from '@/lib/occt'
 
 // 관리자 전용: 접수된 파일의 견적 계산 근거(중간값) 표시 토글
 function CalcDetail({ fl }: { fl: any }) {
@@ -136,7 +137,15 @@ function AdminSTLViewer({ path, password }: { path: string; password: string }) 
         if (!res.ok || !j.url) throw new Error(j.error || '파일을 불러오지 못했습니다')
         const buf = await (await fetch(j.url)).arrayBuffer()
         if (disposed) return
-        geometry = new STLLoader().parse(buf)
+        const ext = path.split('.').pop()?.toLowerCase()
+        if (ext === 'stp' || ext === 'step') {
+          const verts0 = await parseStepToTriangleSoup(buf)
+          if (disposed) return
+          geometry = new THREE.BufferGeometry()
+          geometry.setAttribute('position', new THREE.BufferAttribute(verts0, 3))
+        } else {
+          geometry = new STLLoader().parse(buf)
+        }
         const mount = mountRef.current
         if (!mount) { setLoading(false); return }
         const W = mount.clientWidth || 400, H = 240
@@ -190,24 +199,6 @@ function AdminSTLViewer({ path, password }: { path: string; password: string }) 
         </div>
       )}
     </div>
-  )
-}
-
-// 관리자 페이지 전용 밝은 테마.
-// 전체 레이아웃(app/layout.tsx)이 어두운 테마라, 관리자 화면에서만 다시 밝게 되돌립니다.
-// 고객이 보는 화면에는 영향을 주지 않습니다.
-function AdminTheme() {
-  return (
-    <style>{`
-      body { background: #f4f5f7 !important; color: #1a1a1a !important; }
-      body input[type=text], body input[type=email], body input[type=tel],
-      body input[type=number], body input[type=password], body select, body textarea {
-        background: #fff !important; color: #1a1a1a !important; border-color: #d1d5db !important;
-      }
-      body input:focus, body select:focus, body textarea:focus {
-        border-color: #2563eb !important; box-shadow: 0 0 0 3px rgba(37,99,235,.1) !important;
-      }
-    `}</style>
   )
 }
 
@@ -589,6 +580,7 @@ export default function AdminPage() {
   const [settingsDirty, setSettingsDirty] = useState(false)
   const [shipTiers, setShipTiers] = useState<ShippingTier[]>([...DEFAULT_SHIPPING_TIERS])
   const [freeThreshold, setFreeThreshold] = useState<number>(50000)
+  const [meshCfg, setMeshCfg] = useState<MeshCheckCfg>({ ...DEFAULT_MESH_CHECK })
   const [savingSettings, setSavingSettings] = useState(false)
   const [showIssueForm, setShowIssueForm] = useState(false)
   const [issueDraft, setIssueDraft]     = useState('')
@@ -658,6 +650,11 @@ export default function AdminPage() {
         setShipTiers(normalizeShippingTiers(v2))
         setFreeThreshold(freeShipThreshold(v2))
       } catch { setShipTiers([...DEFAULT_SHIPPING_TIERS]) }
+      try {
+        const r3 = await fetch('/api/settings?key=mesh_check')
+        const v3 = await r3.json()
+        setMeshCfg(normalizeMeshCheck(v3))
+      } catch { setMeshCfg({ ...DEFAULT_MESH_CHECK }) }
       setSettingsDirty(false)
     } catch(e) { console.error(e) }
   }
@@ -682,6 +679,8 @@ export default function AdminPage() {
     }
     const activeCount = Object.values(editSettings).filter((c: any) => c.enabled).length
     if (activeCount === 0) { alert('최소 1개의 출력 방식을 활성화해야 합니다.'); return }
+    if (!meshCfg.vertexMergeMm || meshCfg.vertexMergeMm <= 0) { alert('메시 이상 감지: 정점 병합 오차 범위를 0보다 크게 입력하세요.'); return }
+    if (meshCfg.anomalyThreshold < 0) { alert('메시 이상 감지: 이상 변 임계값을 0 이상으로 입력하세요.'); return }
 
     if (!confirm('설정을 저장하시겠습니까?')) return
     setSavingSettings(true)
@@ -698,6 +697,12 @@ export default function AdminPage() {
         method: 'POST',
         headers: { 'Content-Type':'application/json', 'x-admin-password': password },
         body: JSON.stringify({ key: 'shipping_tiers', value: { tiers: shipTiers, freeThreshold: Number(freeThreshold) || 0 } })
+      })
+      // 메시 이상 감지 오차 설정 저장
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        body: JSON.stringify({ key: 'mesh_check', value: meshCfg })
       })
       setSettingsDirty(false)
       alert('설정이 저장되었습니다. 고객 견적 페이지에 즉시 반영됩니다.')
@@ -858,7 +863,6 @@ export default function AdminPage() {
   // ── 로그인 화면 ──
   if (!authed) return (
     <div style={{ maxWidth:400, margin:'80px auto', padding:24 }}>
-      <AdminTheme />
       <div style={{ textAlign:'center', marginBottom:32 }}>
         <h2 style={{ fontSize:20, fontWeight:700 }}>관리자 로그인</h2>
         <p style={{ color:'#6b7280', marginTop:4 }}>3D 프린팅 견적 관리 시스템</p>
@@ -889,7 +893,6 @@ export default function AdminPage() {
   // ── 상세 화면 ──
   if (sel) return (
     <div style={S.wrap}>
-      <AdminTheme />
       <button style={{ ...S.sBtn, marginBottom:20 }} onClick={()=>{ setSel(null); setShowIssueForm(false) }}>← 목록으로</button>
       <div style={{ display:'flex', alignItems:'center', gap:10, marginBottom:20 }}>
         <span style={{ fontSize:18, fontWeight:700 }}>{sel.quote_no}</span>
@@ -1078,6 +1081,25 @@ export default function AdminPage() {
                       <b style={{ color:'#6b7280' }}>요청:</b> {fl.note}
                     </div>
                   )}
+                  {Array.isArray(fl.warnings) && fl.warnings.length > 0 && (
+                    <div style={{ marginTop:8, padding:'8px 12px', background:'#fffbeb', border:'1px solid #fde68a', borderRadius:8 }}>
+                      <div style={{ fontSize:11, color:'#92400e', fontWeight:700, marginBottom:4 }}>출력성 경고</div>
+                      <div style={{ fontSize:11.5, color:'#b45309', lineHeight:1.5 }}>
+                        {fl.warnings.map((w:string)=>({mesh:'메시 이상(구멍·뒤집힌 면)',thin:'얇은 벽 가능성'} as any)[w] || w).join(' · ')}
+                      </div>
+                    </div>
+                  )}
+                  {fl.orient && (
+                    <div style={{ marginTop:8, padding:'8px 12px', background:'#eff6ff', border:'1px solid #bfdbfe', borderRadius:8 }}>
+                      <div style={{ fontSize:11, color:'#1e40af', fontWeight:700, marginBottom:4 }}>권장 배치 (참고)</div>
+                      <div style={{ fontSize:11.5, color:'#1e40af', lineHeight:1.5 }}>
+                        {(fl.method === 'SLA')
+                          ? <>SLA: <b>{fl.orient.slaLabel}</b> — 큰 하향면 {fl.orient.slaFlat}% · 오버행 {fl.orient.slaOver}%</>
+                          : <>FDM: <b>{fl.orient.fdmLabel}</b> — 예상 오버행 {fl.orient.fdmOver}%</>}
+                      </div>
+                      <div style={{ fontSize:10.5, color:'#6b7280', marginTop:3 }}>후보 배치 비교 기반 근사 추정치입니다. 최종 배치는 슬라이서에서 확인하세요.</div>
+                    </div>
+                  )}
                   {fl.file_path && <AdminSTLViewer path={fl.file_path} password={password} />}
                   {(fl.calc || (fl.price != null && !fl.manualReview)) && <CalcDetail fl={fl} />}
                 </div>
@@ -1209,7 +1231,6 @@ export default function AdminPage() {
   // ── 목록 화면 ──
   return (
     <div style={S.wrap}>
-      <AdminTheme />
       <div style={{ marginBottom:20 }}>
         <h1 style={{ fontSize:20, fontWeight:700, marginBottom:16 }}>견적 관리 대시보드</h1>
         <div style={{ display:'flex', gap:8, marginBottom:16, borderBottom:'2px solid #e5e7eb' }}>
@@ -1423,6 +1444,50 @@ export default function AdminPage() {
                   <p style={{ fontSize:11, color:'#6b7280', margin:'8px 0 0' }}>
                     배송비를 제외한 공급가(VAT 별도)가 이 금액 이상이면 배송비가 0원이 됩니다. 0으로 두면 무료배송을 적용하지 않습니다.
                   </p>
+                </div>
+              </div>
+
+              {/* 메시 이상(구멍·뒤집힌 면) 감지 오차 설정 */}
+              <div style={{ background:'#fff', border:'1px solid #e5e7eb', borderRadius:12, padding:18, marginBottom:12 }}>
+                <div style={{ fontSize:15, fontWeight:700, marginBottom:4 }}>메시 이상(구멍·뒤집힌 면) 감지 오차</div>
+                <p style={{ fontSize:12, color:'#6b7280', margin:'0 0 12px' }}>
+                  업로드된 3D 모델 파일에서 &quot;메시 이상&quot;을 판단하는 민감도입니다. 실제로는 정상인 파일이 오류로 잡히거나,
+                  반대로 실제 문제가 있는 파일이 잡히지 않는 경우 아래 값을 조정해보세요. 저장 즉시 새로 업로드하는 파일부터 적용됩니다
+                  (이미 접수된 견적의 판정 결과는 바뀌지 않습니다).
+                </p>
+                <div style={{ display:'flex', flexDirection:'column', gap:14 }}>
+                  <div>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af', width:150 }}>정점 병합 오차 범위</span>
+                      <input type="number" step="0.001" min={0.0001} value={meshCfg.vertexMergeMm}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, vertexMergeMm: parseFloat(e.target.value) || 0 })); setSettingsDirty(true) }}
+                        style={{ width:100, padding:'8px 10px', border:'1px solid #d1d5db', borderRadius:8, fontSize:14, fontWeight:700, textAlign:'center' as const }} />
+                      <span style={{ fontSize:12, color:'#374151' }}>mm</span>
+                    </div>
+                    <p style={{ fontSize:11, color:'#6b7280', margin:'6px 0 0' }}>
+                      좌표 차이가 이 값 이내인 두 점은 &quot;같은 점&quot;으로 취급합니다. <b>값을 높이면</b> 익스포터가 남긴 미세한
+                      오차로 인한 오탐은 줄지만, 서로 다른 두 지점이 실수로 하나로 합쳐져 새로운 오탐이 생기거나 실제 결함을
+                      놓칠 수 있습니다(정교한 디테일이 많은 모델일수록 영향이 큼). <b>값을 낮추면</b> 반대로 더 엄격해집니다.
+                      기본값은 0.01mm입니다.
+                    </p>
+                  </div>
+                  <div>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }}>
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af', width:150 }}>이상 변 임계값</span>
+                      <input type="number" step="1" min={0} value={meshCfg.anomalyThreshold}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, anomalyThreshold: parseInt(e.target.value) || 0 })); setSettingsDirty(true) }}
+                        style={{ width:100, padding:'8px 10px', border:'1px solid #d1d5db', borderRadius:8, fontSize:14, fontWeight:700, textAlign:'center' as const }} />
+                      <span style={{ fontSize:12, color:'#374151' }}>개 초과 시 이상으로 판정</span>
+                    </div>
+                    <p style={{ fontSize:11, color:'#6b7280', margin:'6px 0 0' }}>
+                      위 병합 오차로 인해 생기는 사소한 경계 오차(보통 1~2개)는 무시하고, 이 값을 초과하는 이상이 감지될 때만
+                      실제 결함으로 판정합니다. 너무 높이면 작은 구멍 같은 실제 결함을 놓칠 수 있습니다. 기본값은 2입니다.
+                    </p>
+                  </div>
+                  <button onClick={() => { setMeshCfg({ ...DEFAULT_MESH_CHECK }); setSettingsDirty(true) }}
+                    style={{ alignSelf:'flex-start', padding:'7px 14px', background:'#f3f4f6', border:'1px solid #d1d5db', borderRadius:8, fontSize:12, fontWeight:600, cursor:'pointer' }}>
+                    기본값으로 되돌리기
+                  </button>
                 </div>
               </div>
 
