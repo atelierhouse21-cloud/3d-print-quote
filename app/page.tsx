@@ -125,48 +125,20 @@ function computeSmoothNormals(v: Float32Array): Float32Array {
 }
 
 // STL 내 서로 떨어진 개체(연결 요소) 수 — union-find
-// 연결된 삼각형 덩어리(셸) 수를 센다. 단, 아주 작은 "잡티 셸"(STEP→서피스 재결합 등에서
-// 남는 미세 부스러기·중복 패치)은 개체 수에서 제외한다. 판정: 어떤 셸이 (가장 큰 셸 최대변의
-// JUNK_SIZE_RATIO 미만) 이면서 동시에 (삼각형 수가 전체의 JUNK_TRI_RATIO 미만) 이면 잡티로 보고 무시.
-// 두 조건을 모두 만족할 때만 제외하므로, 크기가 작아도 면이 많은 정상 부품은 그대로 센다.
-const JUNK_SIZE_RATIO = 0.05   // 최대 셸 크기의 5% 미만
-const JUNK_TRI_RATIO  = 0.01   // 전체 삼각형의 1% 미만
 function countObjects(v: Float32Array): number {
   const id = new Map<string, number>(); let next = 0
   const getId = (i: number) => {
     const k = `${Math.round(v[i]*1000)},${Math.round(v[i+1]*1000)},${Math.round(v[i+2]*1000)}`
     let x = id.get(k); if (x === undefined) { x = next++; id.set(k, x) } return x
   }
-  const triCount = Math.floor(v.length / 9)
-  const tris: [number, number, number][] = new Array(triCount)
-  for (let t = 0; t < triCount; t++) { const i = t*9; tris[t] = [getId(i), getId(i+3), getId(i+6)] }
+  const tris: [number, number, number][] = []
+  for (let i = 0; i < v.length; i += 9) tris.push([getId(i), getId(i+3), getId(i+6)])
   const parent = new Array(next); for (let i = 0; i < next; i++) parent[i] = i
   const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
   const union = (a: number, b: number) => { const ra=find(a), rb=find(b); if (ra!==rb) parent[ra]=rb }
   for (const t of tris) { union(t[0], t[1]); union(t[1], t[2]) }
-
-  // 셸별 삼각형 수 + 바운딩박스(최대 변) 집계
-  type Agg = { tris:number; x0:number;y0:number;z0:number;x1:number;y1:number;z1:number }
-  const comp = new Map<number, Agg>()
-  for (let t = 0; t < triCount; t++) {
-    const r = find(tris[t][0])
-    let a = comp.get(r)
-    if (!a) { a = { tris:0, x0:Infinity,y0:Infinity,z0:Infinity, x1:-Infinity,y1:-Infinity,z1:-Infinity }; comp.set(r, a) }
-    a.tris++
-    const i = t*9
-    for (let k = 0; k < 9; k += 3) {
-      const x=v[i+k], y=v[i+k+1], z=v[i+k+2]
-      if (x<a.x0) a.x0=x; if (x>a.x1) a.x1=x
-      if (y<a.y0) a.y0=y; if (y>a.y1) a.y1=y
-      if (z<a.z0) a.z0=z; if (z>a.z1) a.z1=z
-    }
-  }
-  const aggs = Array.from(comp.values())
-  if (aggs.length <= 1) return aggs.length
-  const maxDim = (a:Agg) => Math.max(a.x1-a.x0, a.y1-a.y0, a.z1-a.z0)
-  const biggest = Math.max(...aggs.map(maxDim))
-  const significant = aggs.filter(a => !(maxDim(a) < biggest*JUNK_SIZE_RATIO && a.tris < triCount*JUNK_TRI_RATIO))
-  return Math.max(significant.length, 1)
+  const roots = new Set<number>(); for (let i = 0; i < next; i++) roots.add(find(i))
+  return roots.size
 }
 
 // 부호 있는 부피(발산정리) — 절대값 처리 전. 메시 전체 방향(윈딩) 판정에 사용.
@@ -891,7 +863,7 @@ export default function Home() {
     if (existing) { existing.addEventListener('load', () => resolve()); existing.addEventListener('error', () => reject(new Error('load fail'))); return }
     const s = document.createElement('script')
     s.id = 'daum-postcode-script'
-    s.src = 'https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js'
+    s.src = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js'
     s.onload = () => resolve()
     s.onerror = () => reject(new Error('load fail'))
     document.head.appendChild(s)
