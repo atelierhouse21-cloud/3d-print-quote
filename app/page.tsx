@@ -124,21 +124,53 @@ function computeSmoothNormals(v: Float32Array): Float32Array {
   return out
 }
 
-// STL 내 서로 떨어진 개체(연결 요소) 수 — union-find
+// STL/STEP 내 서로 떨어진 개체(연결 요소) 수 — union-find
+// 테셀레이션 이음새·미세 float 오차로 같은 모델이 여러 덩어리로 쪼개져 보이는 것을 막기 위해,
+// (1) 정점을 TOL(mm) 허용오차로 격자 스냅해 "근접 정점 용접" 후 묶고,
+// (2) 전체 대비 삼각형·크기 비율이 모두 극히 작은 "자투리 셸"은 개체 수에서 제외한다.
 function countObjects(v: Float32Array): number {
+  const TOL = 0.05              // 정점 용접 허용오차(mm): 이보다 가까운 정점은 같은 점으로 간주
+  const JUNK_TRI_RATIO = 0.01   // 전체 삼각형의 1% 미만이고
+  const JUNK_SIZE_RATIO = 0.05  // 최대 덩어리 크기의 5% 미만이면 자투리로 보고 무시(둘 다 만족 시)
+  const q = 1 / TOL
   const id = new Map<string, number>(); let next = 0
   const getId = (i: number) => {
-    const k = `${Math.round(v[i]*1000)},${Math.round(v[i+1]*1000)},${Math.round(v[i+2]*1000)}`
+    const k = `${Math.round(v[i]*q)},${Math.round(v[i+1]*q)},${Math.round(v[i+2]*q)}`
     let x = id.get(k); if (x === undefined) { x = next++; id.set(k, x) } return x
   }
-  const tris: [number, number, number][] = []
-  for (let i = 0; i < v.length; i += 9) tris.push([getId(i), getId(i+3), getId(i+6)])
+  const triCount = Math.floor(v.length / 9)
+  if (triCount === 0) return 0
+  const triVid: [number, number, number][] = new Array(triCount)
+  for (let t = 0; t < triCount; t++) { const i = t*9; triVid[t] = [getId(i), getId(i+3), getId(i+6)] }
   const parent = new Array(next); for (let i = 0; i < next; i++) parent[i] = i
   const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
   const union = (a: number, b: number) => { const ra=find(a), rb=find(b); if (ra!==rb) parent[ra]=rb }
-  for (const t of tris) { union(t[0], t[1]); union(t[1], t[2]) }
-  const roots = new Set<number>(); for (let i = 0; i < next; i++) roots.add(find(i))
-  return roots.size
+  for (const t of triVid) { union(t[0], t[1]); union(t[1], t[2]) }
+
+  // 덩어리(연결 요소)별 삼각형 수 + 경계상자 집계
+  type Agg = { tris:number; minx:number;miny:number;minz:number; maxx:number;maxy:number;maxz:number }
+  const comp = new Map<number, Agg>()
+  for (let t = 0; t < triCount; t++) {
+    const r = find(triVid[t][0])
+    let a = comp.get(r)
+    if (!a) { a = { tris:0, minx:Infinity,miny:Infinity,minz:Infinity, maxx:-Infinity,maxy:-Infinity,maxz:-Infinity }; comp.set(r, a) }
+    a.tris++
+    const i = t*9
+    for (let k = 0; k < 9; k += 3) {
+      const x=v[i+k], y=v[i+k+1], z=v[i+k+2]
+      if (x<a.minx) a.minx=x; if (y<a.miny) a.miny=y; if (z<a.minz) a.minz=z
+      if (x>a.maxx) a.maxx=x; if (y>a.maxy) a.maxy=y; if (z>a.maxz) a.maxz=z
+    }
+  }
+  const aggs = Array.from(comp.values())
+  const diag = (a:Agg) => { const dx=a.maxx-a.minx, dy=a.maxy-a.miny, dz=a.maxz-a.minz; return Math.sqrt(dx*dx+dy*dy+dz*dz) }
+  let maxDiag = 0; for (const a of aggs) { const d = diag(a); if (d > maxDiag) maxDiag = d }
+  let real = 0
+  for (const a of aggs) {
+    const isJunk = (a.tris / triCount < JUNK_TRI_RATIO) && (maxDiag > 0 && diag(a) / maxDiag < JUNK_SIZE_RATIO)
+    if (!isJunk) real++
+  }
+  return Math.max(real, 1)
 }
 
 // 부호 있는 부피(발산정리) — 절대값 처리 전. 메시 전체 방향(윈딩) 판정에 사용.
