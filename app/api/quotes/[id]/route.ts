@@ -174,8 +174,10 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
       console.log('[API] Status changed to:', status)
 
-      // 이메일 발송 (approved, rejected, pending 제외)
-      if (!['approved', 'rejected', 'pending'].includes(status)) {
+      // 이메일 발송 (approved, rejected, pending 제외) — 관리자가 발송 해제 시 생략
+      if (body.send_email === false) {
+        console.log('[EMAIL] 단계 전환 안내 메일 발송 건너뜀(관리자 선택):', status)
+      } else if (!['approved', 'rejected', 'pending'].includes(status)) {
         const template = getStatusEmailTemplate(status, quote)
         if (template) {
           console.log('[EMAIL] Sending to:', quote.email, '/ Subject:', template.subject)
@@ -217,17 +219,21 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
 
       console.log('[API] Shipped / Company:', shipping_company, '/ Tracking:', tracking_number)
 
-      const template = getStatusEmailTemplate('shipped', quote, tracking_number, shipping_company)
-      const emailResult = await resend.emails.send({
-        from: process.env.FROM_EMAIL!,
-        to: quote.email,
-        subject: template.subject,
-        html: template.html,
-      })
-      if (emailResult.error) {
-        console.error('[EMAIL] 발송 실패:', JSON.stringify(emailResult.error))
+      if (body.send_email === false) {
+        console.log('[EMAIL] 발송 완료 안내 메일 발송 건너뜀(관리자 선택)')
       } else {
-        console.log('[EMAIL] 발송 성공:', emailResult.data?.id)
+        const template = getStatusEmailTemplate('shipped', quote, tracking_number, shipping_company)
+        const emailResult = await resend.emails.send({
+          from: process.env.FROM_EMAIL!,
+          to: quote.email,
+          subject: template.subject,
+          html: template.html,
+        })
+        if (emailResult.error) {
+          console.error('[EMAIL] 발송 실패:', JSON.stringify(emailResult.error))
+        } else {
+          console.log('[EMAIL] 발송 성공:', emailResult.data?.id)
+        }
       }
 
       return NextResponse.json({ ok: true })

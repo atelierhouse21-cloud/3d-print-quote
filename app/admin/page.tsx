@@ -575,6 +575,7 @@ export default function AdminPage() {
   const [loading, setLoading]       = useState(false)
   const [aForm, setAForm]           = useState({ price:'', days:'', note:'' })
   const [sendApproveEmail, setSendApproveEmail] = useState(true)   // 승인 시 안내 메일 발송 여부(기본 발송)
+  const [sendStageEmail, setSendStageEmail] = useState(true)       // 단계 전환(결제확인~발송완료) 시 안내 메일 발송 여부(기본 발송)
   const [filter, setFilter]         = useState<'all'|'pending'|'approved'|'rejected'|'shipped'|'as'|'deleted'>('all')
   const [tab, setTab]               = useState<'quotes'|'settings'>('quotes')
   const [editSettings, setEditSettings] = useState<PrintOptions | null>(null)
@@ -753,17 +754,19 @@ export default function AdminPage() {
 
   const changeStatus = async (next: string, label: string) => {
     if (!sel) return
-    if (!confirm(`"${label}"을(를) 진행하시겠습니까?\n고객에게 안내 메일이 발송됩니다.`)) return
+    if (!confirm(`"${label}"을(를) 진행하시겠습니까?\n${sendStageEmail ? '고객에게 안내 메일이 발송됩니다.' : '안내 메일은 발송하지 않습니다.'}`)) return
     setLoading(true)
     try {
       const res = await fetch(`/api/quotes/${sel.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type':'application/json', 'x-admin-password': password },
-        body: JSON.stringify({ action: 'change_status', status: next })
+        body: JSON.stringify({ action: 'change_status', status: next, send_email: sendStageEmail })
       })
       const json = await res.json()
       if (!json.ok) throw new Error(json.error)
-      alert(`'${label}'가 완료되었으며, 고객에게 안내 메일이 발송되었습니다.`)
+      alert(sendStageEmail
+        ? `'${label}'가 완료되었으며, 고객에게 안내 메일이 발송되었습니다.`
+        : `'${label}'가 완료되었습니다. (안내 메일은 발송하지 않았습니다.)`)
       setSel({ ...sel, status: next, stage_times: { ...(sel.stage_times || {}), [next]: new Date().toISOString() } } as Quote)
       refresh()
     } catch(e:any) { alert('오류: ' + e.message) }
@@ -952,9 +955,15 @@ export default function AdminPage() {
             )}
             {NEXT_STEP[sel.status] && (
               <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                <label style={{ display:'flex', alignItems:'center', gap:6, fontSize:13, color:'#374151', cursor:'pointer', userSelect:'none' }}>
+                  <input type="checkbox" checked={sendStageEmail}
+                    onChange={e=>setSendStageEmail(e.target.checked)}
+                    style={{ width:16, height:16, cursor:'pointer' }} />
+                  안내 메일 발송
+                </label>
                 <button onClick={()=>changeStatus(NEXT_STEP[sel.status].next, NEXT_STEP[sel.status].label)} disabled={loading}
                   style={{ ...S.btn, background:'#2563eb', color:'#fff', width:'100%', justifyContent:'center' }}>
-                  {loading ? '처리 중...' : `${NEXT_STEP[sel.status].label} →`}
+                  {loading ? '처리 중...' : `${NEXT_STEP[sel.status].label} ${sendStageEmail ? '→' : '(메일 미발송) →'}`}
                 </button>
                 <button onClick={()=>{ setIssueDraft((sel.issue_note as string)||''); setShowIssueForm(true) }} disabled={loading}
                   style={{ ...S.sBtn, color:'#dc2626', border:'1.5px solid #fca5a5', width:'100%', justifyContent:'center' }}>
@@ -985,6 +994,12 @@ export default function AdminPage() {
         {sel.status === 'shipping_ready' && (
           <div style={{ marginTop:12, paddingTop:12, borderTop:'1px solid #e5e7eb' }}>
             <label style={{ display:'block', fontSize:11, fontWeight:700, color:'#6b7280', marginBottom:6 }}>배송사 / 송장번호</label>
+            <label style={{ display:'flex', alignItems:'center', gap:6, fontSize:13, color:'#374151', cursor:'pointer', userSelect:'none', marginBottom:8 }}>
+              <input type="checkbox" checked={sendStageEmail}
+                onChange={e=>setSendStageEmail(e.target.checked)}
+                style={{ width:16, height:16, cursor:'pointer' }} />
+              안내 메일 발송
+            </label>
             <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
               <select id={`carrier-${sel.id}`} defaultValue={(sel as any).shipping_company || COURIERS[0]}
                 style={{ padding:'8px 10px', border:'1.5px solid #d1d5db', borderRadius:8, fontSize:13, minWidth:140 }}>
@@ -1000,23 +1015,25 @@ export default function AdminPage() {
                 const trackingNo = input?.value.trim()
                 if (!carrier)    { alert('배송사를 선택하세요'); return }
                 if (!trackingNo && carrier !== '직접 수령') { alert('송장번호를 입력하세요'); return }
-                if (!confirm(`'${carrier}' / ${trackingNo || '(송장 없음)'} 으로 발송 완료 처리하시겠습니까?`)) return
+                if (!confirm(`'${carrier}' / ${trackingNo || '(송장 없음)'} 으로 발송 완료 처리하시겠습니까?\n${sendStageEmail ? '고객에게 배송사·송장번호 안내 메일이 발송됩니다.' : '안내 메일은 발송하지 않습니다.'}`)) return
                 try {
                   const res = await fetch(`/api/quotes/${sel.id}`, {
                     method: 'PATCH',
                     headers: { 'Content-Type':'application/json', 'x-admin-password': password },
-                    body: JSON.stringify({ action: 'ship', shipping_company: carrier, tracking_number: trackingNo })
+                    body: JSON.stringify({ action: 'ship', shipping_company: carrier, tracking_number: trackingNo, send_email: sendStageEmail })
                   })
                   const json = await res.json()
                   if (!json.ok) throw new Error(json.error)
-                  alert('발송 완료 처리되었으며, 고객에게 배송사·송장번호 안내 메일이 발송되었습니다.')
+                  alert(sendStageEmail
+                    ? '발송 완료 처리되었으며, 고객에게 배송사·송장번호 안내 메일이 발송되었습니다.'
+                    : '발송 완료 처리되었습니다. (안내 메일은 발송하지 않았습니다.)')
                   setSel({ ...sel, status: 'shipped', shipping_company: carrier, tracking_number: trackingNo,
                     stage_times: { ...(sel.stage_times || {}), shipped: new Date().toISOString() } } as Quote)
                   refresh()
                 } catch(e:any) { alert('오류: '+e.message) }
               }}
                 style={{ padding:'8px 16px', background:'#10b981', color:'#fff', border:'none', borderRadius:8, fontSize:13, fontWeight:600, cursor:'pointer' }}>
-                발송 완료
+                {sendStageEmail ? '발송 완료' : '발송 완료 (메일 미발송)'}
               </button>
             </div>
           </div>
@@ -1320,7 +1337,7 @@ export default function AdminPage() {
                 }}>
                   <input type="checkbox" checked={checked} onChange={()=>toggleSelect(q.id)}
                     style={{ width:17, height:17, cursor:'pointer', accentColor:'#2563eb', flexShrink:0 }} />
-                  <div onClick={()=>{ setSel(q); setAForm({price:'',days:'',note:''}); setSendApproveEmail(true); setShowIssueForm(false) }}
+                  <div onClick={()=>{ setSel(q); setAForm({price:'',days:'',note:''}); setSendApproveEmail(true); setSendStageEmail(true); setShowIssueForm(false) }}
                     style={{ flex:1, minWidth:0, display:'flex', alignItems:'center', gap:12, cursor:'pointer' }}>
                     <div style={{ flex:1, minWidth:0 }}>
                       <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:3 }}>
