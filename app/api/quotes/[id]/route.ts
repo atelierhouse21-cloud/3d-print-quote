@@ -137,6 +137,35 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       if (error) console.warn('[API] 단계 시각 저장 생략(stage_times 컬럼 누락 가능):', error.message)
     }
 
+    // ── 작업 코멘트(내부용) 추가 — 작성 시각 자동 기록, 이력 누적 ──
+    if (action === 'add_comment') {
+      const text = (body.comment || '').trim()
+      if (!text) return NextResponse.json({ error: '코멘트 내용을 입력하세요' }, { status: 400 })
+      const prev = Array.isArray((quote as any).admin_comments) ? (quote as any).admin_comments : []
+      const next = [...prev, { at: new Date().toISOString(), text }]
+      const { error } = await supabaseAdmin
+        .from('quotes')
+        .update({ admin_comments: next })
+        .eq('id', params.id)
+      if (error) {
+        return NextResponse.json({ error: 'admin_comments 컬럼이 없거나 저장에 실패했습니다. Supabase에 컬럼을 추가해 주세요. (' + error.message + ')' }, { status: 500 })
+      }
+      return NextResponse.json({ ok: true, comments: next })
+    }
+
+    // ── 작업 코멘트 삭제 — 작성 시각(at)으로 특정 ──
+    if (action === 'delete_comment') {
+      const at = body.at
+      const prev = Array.isArray((quote as any).admin_comments) ? (quote as any).admin_comments : []
+      const next = prev.filter((c: any) => c.at !== at)
+      const { error } = await supabaseAdmin
+        .from('quotes')
+        .update({ admin_comments: next })
+        .eq('id', params.id)
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+      return NextResponse.json({ ok: true, comments: next })
+    }
+
     // ── 견적 삭제(소프트) ──
     if (action === 'soft_delete') {
       const reason = (body.reason || '').trim()

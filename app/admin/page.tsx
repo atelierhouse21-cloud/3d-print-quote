@@ -576,6 +576,7 @@ export default function AdminPage() {
   const [aForm, setAForm]           = useState({ price:'', days:'', note:'' })
   const [sendApproveEmail, setSendApproveEmail] = useState(true)   // 승인 시 안내 메일 발송 여부(기본 발송)
   const [sendStageEmail, setSendStageEmail] = useState(true)       // 단계 전환(결제확인~발송완료) 시 안내 메일 발송 여부(기본 발송)
+  const [commentDraft, setCommentDraft] = useState('')             // 작업 코멘트 입력값
   const [filter, setFilter]         = useState<'all'|'pending'|'approved'|'rejected'|'shipped'|'as'|'deleted'>('all')
   const [tab, setTab]               = useState<'quotes'|'settings'>('quotes')
   const [editSettings, setEditSettings] = useState<PrintOptions | null>(null)
@@ -768,6 +769,45 @@ export default function AdminPage() {
         ? `'${label}'가 완료되었으며, 고객에게 안내 메일이 발송되었습니다.`
         : `'${label}'가 완료되었습니다. (안내 메일은 발송하지 않았습니다.)`)
       setSel({ ...sel, status: next, stage_times: { ...(sel.stage_times || {}), [next]: new Date().toISOString() } } as Quote)
+      refresh()
+    } catch(e:any) { alert('오류: ' + e.message) }
+    finally { setLoading(false) }
+  }
+
+  // 작업 코멘트 작성 (작성 시각 자동 기록)
+  const addComment = async () => {
+    if (!sel) return
+    const text = commentDraft.trim()
+    if (!text) { alert('코멘트 내용을 입력하세요'); return }
+    setLoading(true)
+    try {
+      const res = await fetch(`/api/quotes/${sel.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        body: JSON.stringify({ action: 'add_comment', comment: text })
+      })
+      const json = await res.json()
+      if (!json.ok) throw new Error(json.error)
+      setSel({ ...sel, admin_comments: json.comments } as Quote)
+      setCommentDraft('')
+      refresh()
+    } catch(e:any) { alert('오류: ' + e.message) }
+    finally { setLoading(false) }
+  }
+
+  const deleteComment = async (at: string) => {
+    if (!sel) return
+    if (!confirm('이 코멘트를 삭제하시겠습니까?')) return
+    setLoading(true)
+    try {
+      const res = await fetch(`/api/quotes/${sel.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        body: JSON.stringify({ action: 'delete_comment', at })
+      })
+      const json = await res.json()
+      if (!json.ok) throw new Error(json.error)
+      setSel({ ...sel, admin_comments: json.comments } as Quote)
       refresh()
     } catch(e:any) { alert('오류: ' + e.message) }
     finally { setLoading(false) }
@@ -1038,6 +1078,35 @@ export default function AdminPage() {
             </div>
           </div>
         )}
+      </Section>
+
+      <Section title="작업 코멘트 (내부용)" style={{ marginBottom:12 }}>
+        <div style={{ fontSize:12, color:'#9ca3af', marginBottom:10 }}>※ 고객에게 노출되지 않는 내부 기록입니다. 작성 시 시각이 자동 저장됩니다.</div>
+        {(sel.admin_comments && sel.admin_comments.length > 0) ? (
+          <div style={{ display:'flex', flexDirection:'column', gap:8, marginBottom:12 }}>
+            {[...sel.admin_comments].reverse().map((c) => (
+              <div key={c.at} style={{ background:'#f9fafb', border:'1px solid #e5e7eb', borderRadius:8, padding:'9px 12px' }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:4 }}>
+                  <span style={{ fontSize:11, fontWeight:700, color:'#6b7280' }}>{fmtStageTime(c.at)}</span>
+                  <button onClick={()=>deleteComment(c.at)} disabled={loading}
+                    style={{ fontSize:11, color:'#dc2626', background:'none', border:'none', cursor:'pointer', padding:0 }}>삭제</button>
+                </div>
+                <div style={{ fontSize:13, color:'#111827', whiteSpace:'pre-wrap' }}>{c.text}</div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div style={{ fontSize:13, color:'#9ca3af', marginBottom:12 }}>작성된 코멘트가 없습니다.</div>
+        )}
+        <textarea value={commentDraft} onChange={e=>setCommentDraft(e.target.value)}
+          placeholder="작업 관련 코멘트를 입력하세요..."
+          style={{ width:'100%', padding:'10px 12px', border:'1.5px solid #d1d5db', borderRadius:8, fontSize:13, minHeight:70, resize:'vertical', fontFamily:'inherit' }} />
+        <div style={{ display:'flex', justifyContent:'flex-end', marginTop:8 }}>
+          <button onClick={addComment} disabled={loading || !commentDraft.trim()}
+            style={{ ...S.btn, background:(loading||!commentDraft.trim())?'#9ca3af':'#2563eb', color:'#fff', cursor:(loading||!commentDraft.trim())?'not-allowed':'pointer' }}>
+            {loading ? '저장 중...' : '코멘트 작성'}
+          </button>
+        </div>
       </Section>
 
       {sel.as_origin && (
@@ -1337,7 +1406,7 @@ export default function AdminPage() {
                 }}>
                   <input type="checkbox" checked={checked} onChange={()=>toggleSelect(q.id)}
                     style={{ width:17, height:17, cursor:'pointer', accentColor:'#2563eb', flexShrink:0 }} />
-                  <div onClick={()=>{ setSel(q); setAForm({price:'',days:'',note:''}); setSendApproveEmail(true); setSendStageEmail(true); setShowIssueForm(false) }}
+                  <div onClick={()=>{ setSel(q); setAForm({price:'',days:'',note:''}); setSendApproveEmail(true); setSendStageEmail(true); setCommentDraft(''); setShowIssueForm(false) }}
                     style={{ flex:1, minWidth:0, display:'flex', alignItems:'center', gap:12, cursor:'pointer' }}>
                     <div style={{ flex:1, minWidth:0 }}>
                       <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:3 }}>

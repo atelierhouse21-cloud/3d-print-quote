@@ -75,6 +75,7 @@ export type Quote = {
   tracking_number?: string
   shipping_company?: string
   issue_note?: string
+  admin_comments?: { at: string; text: string }[]
   privacy_consent?: boolean
   marketing_consent?: boolean
   stage_times?: Record<string, string>
