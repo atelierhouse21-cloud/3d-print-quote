@@ -574,6 +574,7 @@ export default function AdminPage() {
   const [sel, setSel]               = useState<Quote | null>(null)
   const [loading, setLoading]       = useState(false)
   const [aForm, setAForm]           = useState({ price:'', days:'', note:'' })
+  const [sendApproveEmail, setSendApproveEmail] = useState(true)   // 승인 시 안내 메일 발송 여부(기본 발송)
   const [filter, setFilter]         = useState<'all'|'pending'|'approved'|'rejected'|'shipped'|'as'|'deleted'>('all')
   const [tab, setTab]               = useState<'quotes'|'settings'>('quotes')
   const [editSettings, setEditSettings] = useState<PrintOptions | null>(null)
@@ -734,13 +735,16 @@ export default function AdminPage() {
           final_price: finalPrice,
           final_days: finalDays,
           admin_note: aForm.note,
+          send_email: status === 'approved' ? sendApproveEmail : true,
         }),
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok || !json.ok) throw new Error(json.error || '처리에 실패했습니다.')
 
       alert(status === 'approved'
-        ? '견적이 확정되었으며, 고객에게 확정 메일이 발송되었습니다.'
+        ? (sendApproveEmail
+            ? '견적이 확정되었으며, 고객에게 확정 메일이 발송되었습니다.'
+            : '견적이 확정되었습니다. (안내 메일은 발송하지 않았습니다.)')
         : '견적이 거절 처리되었습니다.')
       await refresh(); setSel(null)
     } catch (e: any) { alert('오류: ' + e.message) }
@@ -1174,12 +1178,18 @@ export default function AdminPage() {
                 style={{ ...S.inp, minHeight:80, resize:'vertical' }} />
             </div>
           </div>
-          <div style={{ display:'flex', justifyContent:'flex-end', gap:10 }}>
+          <div style={{ display:'flex', justifyContent:'flex-end', alignItems:'center', gap:14, flexWrap:'wrap' }}>
+            <label style={{ display:'flex', alignItems:'center', gap:6, fontSize:13, color:'#374151', cursor:'pointer', userSelect:'none' }}>
+              <input type="checkbox" checked={sendApproveEmail}
+                onChange={e=>setSendApproveEmail(e.target.checked)}
+                style={{ width:16, height:16, cursor:'pointer' }} />
+              안내 메일 발송
+            </label>
             <button style={{ ...S.btn, background:'#fff', color:'#dc2626', border:'1.5px solid #fca5a5' }}
               onClick={()=>decide('rejected')} disabled={loading}>거절</button>
             <button style={{ ...S.btn, background:'#16a34a', color:'#fff' }}
               onClick={()=>decide('approved')} disabled={loading}>
-              {loading?'처리 중...':'승인 및 이메일 발송'}
+              {loading ? '처리 중...' : (sendApproveEmail ? '승인 및 이메일 발송' : '승인 (메일 미발송)')}
             </button>
           </div>
         </Section>
@@ -1310,7 +1320,7 @@ export default function AdminPage() {
                 }}>
                   <input type="checkbox" checked={checked} onChange={()=>toggleSelect(q.id)}
                     style={{ width:17, height:17, cursor:'pointer', accentColor:'#2563eb', flexShrink:0 }} />
-                  <div onClick={()=>{ setSel(q); setAForm({price:'',days:'',note:''}); setShowIssueForm(false) }}
+                  <div onClick={()=>{ setSel(q); setAForm({price:'',days:'',note:''}); setSendApproveEmail(true); setShowIssueForm(false) }}
                     style={{ flex:1, minWidth:0, display:'flex', alignItems:'center', gap:12, cursor:'pointer' }}>
                     <div style={{ flex:1, minWidth:0 }}>
                       <div style={{ display:'flex', alignItems:'center', gap:8, marginBottom:3 }}>

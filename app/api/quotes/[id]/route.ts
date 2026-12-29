@@ -276,6 +276,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
       } catch { /* 계산 실패 시 기본 배송비 유지 */ }
       const bd = priceBreakdown(finalPrice, shipFee)
 
+      if (body.send_email !== false) {
       const emailResult = await resend.emails.send({
         from: process.env.FROM_EMAIL!,
         to: quote.email,
@@ -309,6 +310,9 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
         console.error('[EMAIL] 발송 실패:', JSON.stringify(emailResult.error))
       } else {
         console.log('[EMAIL] 발송 성공:', emailResult.data?.id)
+      }
+      } else {
+        console.log('[EMAIL] 승인 안내 메일 발송 건너뜀(관리자 선택)')
       }
 
       return NextResponse.json({ ok: true })
