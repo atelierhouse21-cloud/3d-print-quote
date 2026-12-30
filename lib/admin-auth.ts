@@ -34,9 +34,16 @@ export async function requireAdmin(req: NextRequest): Promise<AuthResult> {
   }
 
   const pw = req.headers.get('x-admin-password') || ''
-  const expected = process.env.ADMIN_PASSWORD || ''
+  const id = req.headers.get('x-admin-id') || ''
+  const expectedPw = process.env.ADMIN_PASSWORD || ''
+  const expectedId = process.env.ADMIN_ID || ''
 
-  if (expected && safeEqual(pw, expected)) {
+  // 비밀번호는 항상 검증. 아이디(ADMIN_ID)가 설정된 경우에만 아이디도 함께 검증
+  // (ADMIN_ID 미설정 시에는 기존처럼 비밀번호만으로 동작 — 배포 중 잠김 방지)
+  const pwOk = !!expectedPw && safeEqual(pw, expectedPw)
+  const idOk = !expectedId || safeEqual(id, expectedId)
+
+  if (pwOk && idOk) {
     attempts.delete(ip)
     return { ok: true }
   }

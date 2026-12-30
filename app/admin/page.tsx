@@ -113,7 +113,7 @@ function CalcDetail({ fl }: { fl: any }) {
 }
 
 // 관리자용 3D 미리보기 (버튼 클릭 시 저장된 파일을 불러와 렌더링)
-function AdminSTLViewer({ path, password }: { path: string; password: string }) {
+function AdminSTLViewer({ path, password, adminId }: { path: string; password: string; adminId: string }) {
   const [open, setOpen] = useState(false)
   const mountRef = useRef<HTMLDivElement>(null)
   const [loading, setLoading] = useState(false)
@@ -132,7 +132,7 @@ function AdminSTLViewer({ path, password }: { path: string; password: string }) 
 
     ;(async () => {
       try {
-        const res = await fetch(`/api/admin/download?path=${encodeURIComponent(path)}`, { headers: { 'x-admin-password': password } })
+        const res = await fetch(`/api/admin/download?path=${encodeURIComponent(path)}`, { headers: { 'x-admin-password': password, 'x-admin-id': adminId } })
         const j = await res.json()
         if (!res.ok || !j.url) throw new Error(j.error || '파일을 불러오지 못했습니다')
         const buf = await (await fetch(j.url)).arrayBuffer()
@@ -249,10 +249,10 @@ const NEXT_STEP: Record<string, { next: string; label: string }> = {
 // ── 설정 정규화는 lib/constants의 공용 normalizeSettings 사용 ──
 
 // ── Supabase 파일 다운로드 ──
-async function downloadFile(filePath: string, fileName: string, password: string) {
+async function downloadFile(filePath: string, fileName: string, password: string, adminId: string) {
   try {
     const res = await fetch(`/api/admin/download?path=${encodeURIComponent(filePath)}`, {
-      headers: { 'x-admin-password': password }
+      headers: { 'x-admin-password': password, 'x-admin-id': adminId }
     })
     if (!res.ok) throw new Error('다운로드 실패')
     const { url } = await res.json()
@@ -566,6 +566,7 @@ function MethodSettingCard({
 
 // ── 메인 ──
 export default function AdminPage() {
+  const [adminId, setAdminId]       = useState('')
   const [password, setPassword]     = useState('')
   const [failCount, setFailCount]   = useState(0)
   const [locked, setLocked]         = useState(false)
@@ -591,8 +592,8 @@ export default function AdminPage() {
   const [search, setSearch]             = useState('')
   const [visibleCount, setVisibleCount] = useState(30)
 
-  const fetchQuotes = async (pw: string) => {
-    const res = await fetch('/api/quotes', { headers: { 'x-admin-password': pw } })
+  const fetchQuotes = async (id: string, pw: string) => {
+    const res = await fetch('/api/quotes', { headers: { 'x-admin-password': pw, 'x-admin-id': id } })
     if (!res.ok) throw new Error('인증 실패')
     return res.json() as Promise<Quote[]>
   }
@@ -602,7 +603,7 @@ export default function AdminPage() {
     if (locked) return
     setLoading(true)
     try {
-      const data = await fetchQuotes(password)
+      const data = await fetchQuotes(adminId, password)
       setQuotes(data); setAuthed(true); setFailCount(0)
     } catch {
       const next = failCount + 1
@@ -616,7 +617,7 @@ export default function AdminPage() {
   }
 
   const refresh = async () => {
-    const data = await fetchQuotes(password); setQuotes(data)
+    const data = await fetchQuotes(adminId, password); setQuotes(data)
   }
 
   // ── 보유기간 만료 견적 자동 삭제 (관리자 접속 시 1회) ──
@@ -632,7 +633,7 @@ export default function AdminPage() {
         try {
           await fetch(`/api/quotes/${q.id}`, {
             method: 'PATCH',
-            headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+            headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
             body: JSON.stringify({ action: 'soft_delete', reason: '개인정보 보관기간 만료로 인한 자동 삭제' })
           })
         } catch {}
@@ -690,7 +691,7 @@ export default function AdminPage() {
     try {
       const res = await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ key: 'print_options', value: editSettings })
       })
       const json = await res.json()
@@ -698,13 +699,13 @@ export default function AdminPage() {
       // 배송비 구간 저장
       await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ key: 'shipping_tiers', value: { tiers: shipTiers, freeThreshold: Number(freeThreshold) || 0 } })
       })
       // 메시 이상 감지 오차 설정 저장
       await fetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ key: 'mesh_check', value: meshCfg })
       })
       setSettingsDirty(false)
@@ -731,7 +732,7 @@ export default function AdminPage() {
 
       const res = await fetch(`/api/quotes/${sel.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({
           action: status === 'approved' ? 'approve' : 'reject',
           final_price: finalPrice,
@@ -760,7 +761,7 @@ export default function AdminPage() {
     try {
       const res = await fetch(`/api/quotes/${sel.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ action: 'change_status', status: next, send_email: sendStageEmail })
       })
       const json = await res.json()
@@ -783,7 +784,7 @@ export default function AdminPage() {
     try {
       const res = await fetch(`/api/quotes/${sel.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ action: 'add_comment', comment: text })
       })
       const json = await res.json()
@@ -802,7 +803,7 @@ export default function AdminPage() {
     try {
       const res = await fetch(`/api/quotes/${sel.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ action: 'delete_comment', at })
       })
       const json = await res.json()
@@ -851,7 +852,7 @@ export default function AdminPage() {
       for (const id of selectedIds) {
         const res = await fetch(`/api/quotes/${id}`, {
           method: 'PATCH',
-          headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+          headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
           body: JSON.stringify({ action: 'soft_delete' })
         })
         const json = await res.json()
@@ -873,7 +874,7 @@ export default function AdminPage() {
     try {
       const res = await fetch(`/api/quotes/${sel.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ action: 'report_issue', issue_note: text })
       })
       const json = await res.json()
@@ -895,7 +896,7 @@ export default function AdminPage() {
     try {
       const res = await fetch(`/api/quotes/${sel.id}`, {
         method: 'PATCH',
-        headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+        headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
         body: JSON.stringify({ action: 'create_as' })
       })
       const json = await res.json()
@@ -916,9 +917,16 @@ export default function AdminPage() {
       </div>
       <div style={S.card}><div style={S.body}>
         <div style={S.grp}>
+          <label style={S.lbl}>관리자 아이디</label>
+          <input type="text" value={adminId} onChange={e=>setAdminId(e.target.value)}
+            onKeyDown={e=>e.key==='Enter'&&login()} style={S.inp} placeholder="아이디 입력" autoFocus
+            autoComplete="username" />
+        </div>
+        <div style={{ ...S.grp, marginTop:14 }}>
           <label style={S.lbl}>관리자 비밀번호</label>
           <input type="password" value={password} onChange={e=>setPassword(e.target.value)}
-            onKeyDown={e=>e.key==='Enter'&&login()} style={S.inp} placeholder="비밀번호 입력" autoFocus />
+            onKeyDown={e=>e.key==='Enter'&&login()} style={S.inp} placeholder="비밀번호 입력"
+            autoComplete="current-password" />
         </div>
         {locked ? (
           <div style={{ marginTop:10, fontSize:13, color:'#dc2626', fontWeight:600 }}>
@@ -926,7 +934,7 @@ export default function AdminPage() {
           </div>
         ) : failCount > 0 ? (
           <div style={{ marginTop:10, fontSize:13, color:'#dc2626' }}>
-            비밀번호가 올바르지 않습니다. (남은 시도: {MAX_LOGIN_TRIES - failCount}/{MAX_LOGIN_TRIES}회)
+            아이디 또는 비밀번호가 올바르지 않습니다. (남은 시도: {MAX_LOGIN_TRIES - failCount}/{MAX_LOGIN_TRIES}회)
           </div>
         ) : null}
         <button style={{ ...S.btn, background:(loading||locked)?'#9ca3af':'#2563eb', color:'#fff', width:'100%', justifyContent:'center', marginTop:16, cursor:(loading||locked)?'not-allowed':'pointer' }}
@@ -1059,7 +1067,7 @@ export default function AdminPage() {
                 try {
                   const res = await fetch(`/api/quotes/${sel.id}`, {
                     method: 'PATCH',
-                    headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+                    headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
                     body: JSON.stringify({ action: 'ship', shipping_company: carrier, tracking_number: trackingNo, send_email: sendStageEmail })
                   })
                   const json = await res.json()
@@ -1149,7 +1157,7 @@ export default function AdminPage() {
                       <div style={{ fontSize:13, fontWeight:600, wordBreak:'break-all' }}>{fl.file_name || '-'}</div>
                     </div>
                     {fl.file_path && (
-                      <button onClick={()=>downloadFile(fl.file_path, fl.file_name||'download', password)}
+                      <button onClick={()=>downloadFile(fl.file_path, fl.file_name||'download', password, adminId)}
                         style={{ flexShrink:0, padding:'7px 14px', background:'#2563eb', color:'#fff', border:'none',
                           borderRadius:8, fontSize:13, fontWeight:600, cursor:'pointer' }}>
                         다운로드
@@ -1190,7 +1198,7 @@ export default function AdminPage() {
                       <div style={{ fontSize:10.5, color:'#6b7280', marginTop:3 }}>후보 배치 비교 기반 근사 추정치입니다. 최종 배치는 슬라이서에서 확인하세요.</div>
                     </div>
                   )}
-                  {fl.file_path && <AdminSTLViewer path={fl.file_path} password={password} />}
+                  {fl.file_path && <AdminSTLViewer path={fl.file_path} password={password} adminId={adminId} />}
                   {(fl.calc || (fl.price != null && !fl.manualReview)) && <CalcDetail fl={fl} />}
                 </div>
               ))}
@@ -1200,7 +1208,7 @@ export default function AdminPage() {
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:12 }}>
                 <div style={{ flex:1 }}><Info label="파일명" value={sel.file_name||'-'} /></div>
                 {sel.file_path && (
-                  <button onClick={()=>downloadFile(sel.file_path!, sel.file_name||'download', password)}
+                  <button onClick={()=>downloadFile(sel.file_path!, sel.file_name||'download', password, adminId)}
                     style={{ flexShrink:0, display:'inline-flex', alignItems:'center', gap:6,
                       padding:'7px 14px', background:'#2563eb', color:'#fff', border:'none',
                       borderRadius:8, fontSize:13, fontWeight:600, cursor:'pointer' }}>
@@ -1214,7 +1222,7 @@ export default function AdminPage() {
                 <Info label="Z (높이)" value={(sel as any).size_z ? `${(sel as any).size_z} mm` : '-'} />
                 <Info label="부피"     value={sel.vol_cm3 ? `${sel.vol_cm3} cm³` : '-'} />
               </div>
-              {sel.file_path && <AdminSTLViewer path={sel.file_path} password={password} />}
+              {sel.file_path && <AdminSTLViewer path={sel.file_path} password={password} adminId={adminId} />}
             </>
           )}
         </Section>
@@ -1306,7 +1314,7 @@ export default function AdminPage() {
                 try {
                   const res = await fetch(`/api/quotes/${sel.id}`, {
                     method: 'PATCH',
-                    headers: { 'Content-Type':'application/json', 'x-admin-password': password },
+                    headers: { 'Content-Type':'application/json', 'x-admin-password': password, 'x-admin-id': adminId },
                     body: JSON.stringify({ action: 'update_issue', issue_note: issueNote })
                   })
                   const json = await res.json()
