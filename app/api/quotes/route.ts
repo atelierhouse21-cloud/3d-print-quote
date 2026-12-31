@@ -200,15 +200,45 @@ export async function POST(req: NextRequest) {
         size_z: parseFloat(body.sizeZ) || null,
         status: 'pending',
       }
+      // 증빙(현금영수증/세금계산서) 정보 정리 — 필드 화이트리스트 + 길이 제한
+      const billingData = (() => {
+        const b = body.billing
+        if (!b || typeof b !== 'object') {
+          return { cashReceipt: false, taxInvoice: false, refundPolicyConfirmed: false }
+        }
+        const s = (x: any, max = 200) => (typeof x === 'string' ? x.trim().slice(0, max) : '')
+        const cashReceipt = b.cashReceipt === true
+        const taxInvoice = b.taxInvoice === true
+        const out: any = { cashReceipt, taxInvoice, refundPolicyConfirmed: b.refundPolicyConfirmed === true }
+        if (cashReceipt && b.cash && typeof b.cash === 'object') {
+          out.cash = {
+            purpose: b.cash.purpose === 'expense' ? 'expense' : 'income',
+            number: s(b.cash.number, 50),
+          }
+        }
+        if (taxInvoice && b.tax && typeof b.tax === 'object') {
+          out.tax = {
+            bizNo: s(b.tax.bizNo, 20),
+            company: s(b.tax.company, 150),
+            ceo: s(b.tax.ceo, 60),
+            address: s(b.tax.address, 300),
+            bizType: s(b.tax.bizType, 100),
+            bizItem: s(b.tax.bizItem, 100),
+            email: s(b.tax.email, 150),
+            licensePath: s(b.tax.licensePath, 300) || null,
+            licenseName: s(b.tax.licenseName, 200) || null,
+          }
+        }
+        return out
+      })()
+
       const fullRow = {
         ...baseRow, address,
         privacy_consent: body.privacy_consent === true,
         marketing_consent: body.marketing_consent === true,
         tracking_code: genTrackingCode(),
         items: itemsData,
-        billing: (body.billing && typeof body.billing === 'object')
-          ? { cashReceipt: body.billing.cashReceipt === true, taxInvoice: body.billing.taxInvoice === true, refundPolicyConfirmed: body.billing.refundPolicyConfirmed === true }
-          : { cashReceipt: false, taxInvoice: false, refundPolicyConfirmed: false },
+        billing: billingData,
       }
 
       // 확장 컬럼 포함 저장 시도. 컬럼 누락 시 기본 필드로 재시도(견적 생성 보장).

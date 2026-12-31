@@ -817,6 +817,18 @@ export default function Home() {
   const [agreeMarketing, setAgreeMarketing] = useState(false)
   const [wantCashReceipt, setWantCashReceipt] = useState(false)
   const [wantTaxInvoice, setWantTaxInvoice] = useState(false)
+  // 현금영수증 발급 정보
+  const [cashPurpose, setCashPurpose] = useState<'income'|'expense'>('income') // 소득공제/지출증빙
+  const [cashNumber, setCashNumber] = useState('')
+  // 세금계산서 발행 정보
+  const [taxBizNo, setTaxBizNo]       = useState('')
+  const [taxCompany, setTaxCompany]   = useState('')
+  const [taxCeo, setTaxCeo]           = useState('')
+  const [taxAddr, setTaxAddr]         = useState('')
+  const [taxBizType, setTaxBizType]   = useState('')
+  const [taxBizItem, setTaxBizItem]   = useState('')
+  const [taxEmail, setTaxEmail]       = useState('')
+  const [taxLicenseFile, setTaxLicenseFile] = useState<File|null>(null)
   const [showPrivacyBox, setShowPrivacyBox]     = useState(false)
   const [showMarketingBox, setShowMarketingBox] = useState(false)
   const [agreeRefund, setAgreeRefund] = useState(false)
@@ -931,6 +943,12 @@ export default function Home() {
     if(!customer.address.trim()){alert('수령 주소는 필수입니다.');return}
     if (!agreePrivacy) { alert('개인정보 수집·이용 동의(필수)에 체크해 주세요.'); return }
     if (!agreeRefund) { alert('취소·교환·환불 정책 확인(필수)에 체크해 주세요.'); return }
+    if (wantCashReceipt && !cashNumber.trim()) {
+      alert(cashPurpose==='income' ? '현금영수증 발급용 휴대폰번호를 입력해 주세요.' : '현금영수증 발급용 사업자등록번호를 입력해 주세요.'); return
+    }
+    if (wantTaxInvoice && (!taxBizNo.trim()||!taxCompany.trim()||!taxCeo.trim()||!taxAddr.trim()||!taxBizType.trim()||!taxBizItem.trim()||!taxEmail.trim())) {
+      alert('세금계산서 발행 정보를 모두 입력해 주세요.'); return
+    }
     const closedItem = items.find(it => methodClosed(it.method))
     if (closedItem) { alert(`현재 ${METHODS[closedItem.method]?.label || closedItem.method} 방식은 작업량이 많아 접수가 마감되었습니다. 다른 방식을 선택하시거나 잠시 후 다시 시도해 주세요.`); return }
     setLoading(true)
@@ -961,6 +979,15 @@ export default function Home() {
         }
       })
 
+      // 사업자등록증 파일이 있으면 업로드용 경로를 미리 생성(접수와 함께 billing에 기록)
+      let licensePath: string | null = null
+      let licenseName: string | null = null
+      if (wantTaxInvoice && taxLicenseFile) {
+        const ext = (taxLicenseFile.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g,'')
+        licensePath = `biz-license/${Date.now()}-${Math.random().toString(36).slice(2,8)}.${ext || 'bin'}`
+        licenseName = taxLicenseFile.name
+      }
+
       const payload = {
         name: customer.name, email: customer.email,
         company: customer.company, phone: customer.phone,
@@ -975,7 +1002,17 @@ export default function Home() {
         files: filesPayload,
         privacy_consent: true,
         marketing_consent: agreeMarketing,
-        billing: { cashReceipt: wantCashReceipt, taxInvoice: wantTaxInvoice, refundPolicyConfirmed: agreeRefund },
+        billing: {
+          cashReceipt: wantCashReceipt,
+          taxInvoice: wantTaxInvoice,
+          refundPolicyConfirmed: agreeRefund,
+          cash: wantCashReceipt ? { purpose: cashPurpose, number: cashNumber.trim() } : null,
+          tax: wantTaxInvoice ? {
+            bizNo: taxBizNo.trim(), company: taxCompany.trim(), ceo: taxCeo.trim(),
+            address: taxAddr.trim(), bizType: taxBizType.trim(), bizItem: taxBizItem.trim(),
+            email: taxEmail.trim(), licensePath, licenseName,
+          } : null,
+        },
       }
       const res = await fetch('/api/quotes', {
         method: 'POST', headers: { 'Content-Type':'application/json' },
@@ -1012,6 +1049,13 @@ export default function Home() {
           })
         )
       }
+      // 사업자등록증 사본 업로드(선택)
+      if (wantTaxInvoice && taxLicenseFile && licensePath) {
+        const { createClient } = await import('@supabase/supabase-js')
+        const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!)
+        const { error: licErr } = await sb.storage.from('quote-files').upload(licensePath, taxLicenseFile, { upsert:false })
+        if (licErr) console.error('사업자등록증 업로드 실패:', licErr.message)
+      }
       setDone(json.quote_no)
     } catch(e:any) { alert('오류: '+e.message) }
     finally { setLoading(false) }
@@ -1039,7 +1083,7 @@ export default function Home() {
           담당자 검토 후 <b>1~2 영업일 이내</b> 최종 견적을 안내드립니다.<br/>
           <span style={{fontSize:13,color:'#9ca3af'}}>견적 번호: {done}</span>
         </p>
-        <button style={S.sBtn} onClick={()=>{setDone(null);setStep(1);setCustomer({name:'',email:'',company:'',phone:'',address:'',addressDetail:''});setItems([]);setAgreePrivacy(false);setAgreeMarketing(false)}}>새 견적 요청</button>
+        <button style={S.sBtn} onClick={()=>{setDone(null);setStep(1);setCustomer({name:'',email:'',company:'',phone:'',address:'',addressDetail:''});setItems([]);setAgreePrivacy(false);setAgreeMarketing(false);setWantCashReceipt(false);setWantTaxInvoice(false);setCashPurpose('income');setCashNumber('');setTaxBizNo('');setTaxCompany('');setTaxCeo('');setTaxAddr('');setTaxBizType('');setTaxBizItem('');setTaxEmail('');setTaxLicenseFile(null)}}>새 견적 요청</button>
       </div></div>
     </div>
   )
@@ -1168,11 +1212,59 @@ export default function Home() {
                   style={{width:17,height:17,accentColor:'#2563eb',cursor:'pointer'}}/>
                 <span>현금영수증 발행을 요청합니다.</span>
               </label>
+
+              {wantCashReceipt && (
+                <div style={{margin:'0 0 12px 25px',padding:'12px 14px',background:'#f9fafb',borderRadius:8}}>
+                  <div style={{display:'flex',gap:16,marginBottom:10,fontSize:13}}>
+                    <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer'}}>
+                      <input type="radio" name="cashPurpose" checked={cashPurpose==='income'} onChange={()=>setCashPurpose('income')} style={{accentColor:'#2563eb'}}/>
+                      <span>소득공제용 (개인)</span>
+                    </label>
+                    <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer'}}>
+                      <input type="radio" name="cashPurpose" checked={cashPurpose==='expense'} onChange={()=>setCashPurpose('expense')} style={{accentColor:'#2563eb'}}/>
+                      <span>지출증빙용 (사업자)</span>
+                    </label>
+                  </div>
+                  <label style={{display:'block',fontSize:12,color:'#6b7280',marginBottom:4}}>
+                    {cashPurpose==='income' ? '현금영수증 발급용 휴대폰번호' : '현금영수증 발급용 사업자등록번호'}
+                  </label>
+                  <input value={cashNumber} onChange={e=>setCashNumber(e.target.value)}
+                    placeholder={cashPurpose==='income' ? "'-' 없이 숫자만" : "사업자등록번호 10자리"}
+                    style={{width:'100%',padding:'9px 11px',border:'1px solid #d1d5db',borderRadius:7,fontSize:13}}/>
+                </div>
+              )}
+
               <label style={{display:'flex',alignItems:'flex-start',gap:8,cursor:'pointer',fontSize:13}}>
                 <input type="checkbox" checked={wantTaxInvoice} onChange={e=>setWantTaxInvoice(e.target.checked)}
                   style={{width:17,height:17,accentColor:'#2563eb',cursor:'pointer',marginTop:1}}/>
-                <span>세금계산서 발행을 요청합니다. <span style={{color:'#6b7280',fontSize:12}}>(영업일 이내 담당자가 별도로 연락드려 발행에 필요한 자료를 안내드립니다.)</span></span>
+                <span>세금계산서 발행을 요청합니다. <span style={{color:'#6b7280',fontSize:12}}>(아래 정보를 입력해 주시면 별도 연락 없이 발행해 드립니다.)</span></span>
               </label>
+
+              {wantTaxInvoice && (
+                <div style={{margin:'10px 0 0 25px',padding:'12px 14px',background:'#f9fafb',borderRadius:8,display:'grid',gap:8}}>
+                  {([
+                    ['사업자등록번호', taxBizNo, setTaxBizNo, '숫자 10자리'],
+                    ['상호(사업자명)', taxCompany, setTaxCompany, '사업자등록증상 상호'],
+                    ['대표자명', taxCeo, setTaxCeo, ''],
+                    ['사업장 주소', taxAddr, setTaxAddr, ''],
+                    ['업태', taxBizType, setTaxBizType, '예: 제조업'],
+                    ['종목', taxBizItem, setTaxBizItem, '예: 3D프린팅'],
+                    ['계산서 수신 이메일', taxEmail, setTaxEmail, '세금계산서를 받을 이메일'],
+                  ] as [string,string,(v:string)=>void,string][]).map(([label,val,setter,ph])=>(
+                    <div key={label}>
+                      <label style={{display:'block',fontSize:12,color:'#6b7280',marginBottom:4}}>{label}</label>
+                      <input value={val} onChange={e=>setter(e.target.value)} placeholder={ph}
+                        style={{width:'100%',padding:'9px 11px',border:'1px solid #d1d5db',borderRadius:7,fontSize:13}}/>
+                    </div>
+                  ))}
+                  <div>
+                    <label style={{display:'block',fontSize:12,color:'#6b7280',marginBottom:4}}>사업자등록증 사본 <span style={{color:'#9ca3af'}}>(선택 · 이미지 또는 PDF)</span></label>
+                    <input type="file" accept="image/*,.pdf" onChange={e=>setTaxLicenseFile(e.target.files?.[0]||null)}
+                      style={{fontSize:12,width:'100%'}}/>
+                    {taxLicenseFile && <div style={{fontSize:12,color:'#16a34a',marginTop:4}}>첨부됨: {taxLicenseFile.name}</div>}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div style={{display:'flex',justifyContent:'space-between'}}>

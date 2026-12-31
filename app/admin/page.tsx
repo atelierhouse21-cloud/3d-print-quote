@@ -1141,7 +1141,32 @@ export default function AdminPage() {
           {sel.address && <Info label="수령 주소" value={sel.address} />}
           <Info label="마케팅 활용 동의" value={sel.marketing_consent ? '동의' : '미동의'} />
           <Info label="현금영수증" value={(sel as any).billing?.cashReceipt ? '요청함' : '요청 안함'} />
-          <Info label="세금계산서" value={(sel as any).billing?.taxInvoice ? '요청함 (담당자 연락 필요)' : '요청 안함'} />
+          {(sel as any).billing?.cashReceipt && (sel as any).billing?.cash && (<>
+            <Info label="— 발급 용도" value={(sel as any).billing.cash.purpose === 'expense' ? '지출증빙용(사업자)' : '소득공제용(개인)'} />
+            <Info label="— 발급용 번호" value={(sel as any).billing.cash.number || '-'} />
+          </>)}
+          <Info label="세금계산서" value={(sel as any).billing?.taxInvoice ? '요청함' : '요청 안함'} />
+          {(sel as any).billing?.taxInvoice && (() => {
+            const t = (sel as any).billing?.tax
+            if (!t) return <Info label="— 발행 정보" value="미입력 (담당자 확인 필요)" />
+            return (<>
+              <Info label="— 사업자등록번호" value={t.bizNo || '-'} />
+              <Info label="— 상호" value={t.company || '-'} />
+              <Info label="— 대표자명" value={t.ceo || '-'} />
+              <Info label="— 사업장 주소" value={t.address || '-'} />
+              <Info label="— 업태 / 종목" value={`${t.bizType || '-'} / ${t.bizItem || '-'}`} />
+              <Info label="— 계산서 수신 이메일" value={t.email || '-'} />
+              {t.licensePath && (
+                <div style={{ display:'flex', alignItems:'center', gap:8, fontSize:13, padding:'4px 0' }}>
+                  <span style={{ color:'#6b7280', minWidth:120 }}>— 사업자등록증</span>
+                  <button onClick={()=>downloadFile(t.licensePath, t.licenseName || '사업자등록증', password, adminId)}
+                    style={{ fontSize:12, color:'#2563eb', background:'none', border:'none', cursor:'pointer', padding:0, textDecoration:'underline' }}>
+                    {t.licenseName || '사업자등록증'} 다운로드
+                  </button>
+                </div>
+              )}
+            </>)
+          })()}
           <Info label="취소·교환·환불 정책 확인" value={(sel as any).billing?.refundPolicyConfirmed ? '확인함' : '-'} />
         </Section>
         <Section title="업로드 파일">
