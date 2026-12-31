@@ -1,8 +1,8 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { parseStlToTriangleSoup } from '@/lib/stl'
 import { METHODS, krw, calcDays, COURIERS, normalizeSettings, defaultMethodCfg, DEFAULT_DENSITY, DEFAULT_COEFF, RETENTION_MS , priceBreakdown, normalizeShippingTiers, DEFAULT_SHIPPING_TIERS, freeShipThreshold, DEFAULT_MESH_CHECK, normalizeMeshCheck} from '@/lib/constants'
 import type { Quote, PrintOptions, MethodCfg, MaterialCfg, QualityCfg, ShippingTier, MeshCheckCfg } from '@/lib/constants'
 import { parseStepToTriangleSoup } from '@/lib/occt'
@@ -144,7 +144,10 @@ function AdminSTLViewer({ path, password, adminId }: { path: string; password: s
           geometry = new THREE.BufferGeometry()
           geometry.setAttribute('position', new THREE.BufferAttribute(verts0, 3))
         } else {
-          geometry = new STLLoader().parse(buf)
+          const verts0 = parseStlToTriangleSoup(buf)
+          if (!verts0.length) throw new Error('STL에서 삼각형을 읽지 못했습니다 (파일 형식 확인 필요)')
+          geometry = new THREE.BufferGeometry()
+          geometry.setAttribute('position', new THREE.BufferAttribute(verts0, 3))
         }
         const mount = mountRef.current
         if (!mount) { setLoading(false); return }

@@ -1,7 +1,7 @@
 'use client'
 import { useState, useRef, useEffect } from 'react'
   import * as THREE from 'three'
-import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
+import { parseStlToTriangleSoup } from '@/lib/stl'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { METHODS, calcDays, krw, calcPriceV2, calcPriceFDM, normalizeSettings, defaultSettings, defaultMethodCfg, RETENTION_MONTHS, priceBreakdown, SHIPPING_FEE, shippingForWeight, normalizeShippingTiers, freeShipThreshold, DEFAULT_MESH_CHECK, normalizeMeshCheck } from '@/lib/constants'
 import type { PrintOptions, MethodCfg, MaterialCfg, QualityCfg, ShippingTier, MeshCheckCfg } from '@/lib/constants'
@@ -31,35 +31,6 @@ function useIsMobile(breakpoint = 640) {
 }
 
 // ── STL 파서 ──────────────────────────────────────────
-function isBinarySTL(buffer: ArrayBuffer) {
-  const view = new DataView(buffer)
-  const n = view.getUint32(80, true)
-  return buffer.byteLength === 84 + n * 50
-}
-function parseBinarySTL(buffer: ArrayBuffer): Float32Array {
-  const view = new DataView(buffer)
-  const n = view.getUint32(80, true)
-  const v = new Float32Array(n * 9)
-  let o = 84
-  for (let i = 0; i < n; i++) {
-    o += 12
-    for (let j = 0; j < 9; j++) { v[i*9+j] = view.getFloat32(o, true); o += 4 }
-    o += 2
-  }
-  return v
-}
-function parseASCIISTL(text: string): Float32Array {
-  const v: number[] = []
-  const re = /vertex\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(text)) !== null) v.push(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]))
-  return new Float32Array(v)
-}
-function parseSTL(buffer: ArrayBuffer): Float32Array {
-  const h = new TextDecoder().decode(buffer.slice(0, 5))
-  if (h === 'solid' && !isBinarySTL(buffer)) return parseASCIISTL(new TextDecoder().decode(buffer))
-  return parseBinarySTL(buffer)
-}
 function calcVolume(v: Float32Array): number {
   let vol = 0
   for (let i = 0; i < v.length; i += 9)
@@ -320,8 +291,11 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
           geometry = new THREE.BufferGeometry()
           geometry.setAttribute('position', new THREE.BufferAttribute(verts0, 3))
         } else {
-          // STL 파싱 (바이너리/아스키 자동)
-          geometry = new STLLoader().parse(buf as ArrayBuffer)
+          // STL 파싱 (바이너리/아스키 자동 + 비정상 삼각형 수 방어)
+          const verts0 = parseStlToTriangleSoup(buf as ArrayBuffer)
+          if (!verts0.length) throw new Error('STL에서 삼각형을 읽지 못했습니다 (파일 형식 확인 필요)')
+          geometry = new THREE.BufferGeometry()
+          geometry.setAttribute('position', new THREE.BufferAttribute(verts0, 3))
         }
 
         // 분석용: 위치 배열로 부피·크기·개체수 계산 (원본 기준, 정확)
