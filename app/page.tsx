@@ -156,7 +156,37 @@ function signedVolumeMm3(v: Float32Array): number {
 // 3D 미리보기에서 해당 삼각형만 따로 빨간색으로 덧그려 "어디가 문제인지" 보여주는 데 사용.
 // globallyInverted는 특정 위치가 아니라 모델 전체 방향이 반전된 경우라, 위치 표시 대신
 // 앞/뒷면을 다른 색으로 렌더링해서 "전체가 뒤집혔다"는 것 자체를 보여준다.
-type MeshIssue = { hasIssue: boolean; badTriangles: number[]; globallyInverted: boolean }
+// 결함 영역(번호 안내용): 인접한 문제 삼각형들을 한 덩어리로 묶고 원인을 표시.
+type MeshRegion = { no: number; reason: 'hole'|'flip'; count: number; tris: number[] }
+type MeshIssue = { hasIssue: boolean; badTriangles: number[]; globallyInverted: boolean; regions: MeshRegion[] }
+
+// 문제 삼각형들을 정점 공유 기준으로 덩어리(영역)로 묶어 번호·원인·중심 계산에 쓸 삼각형 목록을 만든다.
+function clusterMeshRegions(
+  bad: number[], reason: Map<number,'hole'|'flip'>, getId: (i:number)=>number,
+): MeshRegion[] {
+  const parent = new Map<number, number>()
+  bad.forEach(t => parent.set(t, t))
+  const find = (x: number): number => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; while (parent.get(x) !== r) { const nx = parent.get(x)!; parent.set(x, r); x = nx } return r }
+  const firstTriForVid = new Map<number, number>()
+  for (const t of bad) {
+    const i = t * 9
+    for (const c of [i, i+3, i+6]) {
+      const vid = getId(c)
+      const prev = firstTriForVid.get(vid)
+      if (prev === undefined) firstTriForVid.set(vid, t)
+      else { const ra = find(prev), rb = find(t); if (ra !== rb) parent.set(ra, rb) }
+    }
+  }
+  const groups = new Map<number, number[]>()
+  for (const t of bad) { const r = find(t); const g = groups.get(r); if (g) g.push(t); else groups.set(r, [t]) }
+  const regions = Array.from(groups.values()).map(tris => {
+    let flip = 0, hole = 0
+    for (const t of tris) { if (reason.get(t) === 'flip') flip++; else hole++ }
+    return { tris, count: tris.length, reason: (flip >= hole ? 'flip' : 'hole') as 'hole'|'flip' }
+  })
+  regions.sort((a, b) => b.count - a.count)
+  return regions.slice(0, 8).map((r, idx) => ({ no: idx + 1, reason: r.reason, count: r.count, tris: r.tris }))
+}
 
 // 정점 병합 오차 범위·이상 변 임계값은 관리자 설정(/api/settings?key=mesh_check)에서 조정 가능
 // — 값 정의와 설명은 lib/constants.ts의 MeshCheckCfg/DEFAULT_MESH_CHECK 참고.
@@ -187,10 +217,11 @@ function detectMeshIntegrityIssue(v: Float32Array, cfg: MeshCheckCfg): MeshIssue
   }
   let anomalies = 0
   const badSet = new Set<number>()
+  const reason = new Map<number, 'hole'|'flip'>()   // 삼각형별 원인: 뒤집힘/비정상 위상 | 구멍(열린 경계)
   edgeTris.forEach((tris, k) => {
-    if (tris.length > 1) { anomalies += tris.length - 1; tris.forEach(t => badSet.add(t)); return }
+    if (tris.length > 1) { anomalies += tris.length - 1; tris.forEach(t => { badSet.add(t); reason.set(t, 'flip') }); return }
     const parts = k.split('>')
-    if (!edgeTris.has(`${parts[1]}>${parts[0]}`)) { anomalies++; badSet.add(tris[0]) }
+    if (!edgeTris.has(`${parts[1]}>${parts[0]}`)) { anomalies++; const t = tris[0]; badSet.add(t); if (!reason.has(t)) reason.set(t, 'hole') }
   })
   // 부동소수점 스냅 경계에서 생기는 소수의 미세 오차는 무시하고, 임계값을 넘는 경우만 결함으로 판정.
   const localIssue = anomalies > cfg.anomalyThreshold
@@ -198,10 +229,12 @@ function detectMeshIntegrityIssue(v: Float32Array, cfg: MeshCheckCfg): MeshIssue
   // (=전체 노멀이 안쪽을 향함) 이상으로 판정
   const vol = signedVolumeMm3(v)
   const globallyInverted = !localIssue && Math.abs(vol) > 1 && vol < 0
+  const badTriangles = localIssue ? Array.from(badSet) : []
   return {
     hasIssue: localIssue || globallyInverted,
-    badTriangles: localIssue ? Array.from(badSet) : [],
+    badTriangles,
     globallyInverted,
+    regions: localIssue ? clusterMeshRegions(badTriangles, reason, getId) : [],
   }
 }
 
@@ -255,6 +288,22 @@ function computeMeshWarnings(v: Float32Array, geometry: any, meshCfg: MeshCheckC
 }
 
 // ── STL 뷰어 ──────────────────────────────────────────
+// 3D 화면에 결함 번호를 떠 있는 빨간 원형 배지로 표시하는 스프라이트 생성
+function makeNumberBadge(no: number): any {
+  const size = 128
+  const cv = document.createElement('canvas'); cv.width = size; cv.height = size
+  const ctx = cv.getContext('2d')!
+  ctx.beginPath(); ctx.arc(size/2, size/2, size/2 - 6, 0, Math.PI*2)
+  ctx.fillStyle = '#ef4444'; ctx.fill()
+  ctx.lineWidth = 8; ctx.strokeStyle = '#ffffff'; ctx.stroke()
+  ctx.fillStyle = '#ffffff'; ctx.font = 'bold 74px sans-serif'
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  ctx.fillText(String(no), size/2, size/2 + 4)
+  const tex = new THREE.CanvasTexture(cv)
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })
+  return new THREE.Sprite(mat)
+}
+
 type STLInfo = { x:number; y:number; z:number; volume:number; surfaceArea:number; objectCount:number|null; warnings:string[] }
 function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }: { file:File; onAnalyzed:(i:STLInfo)=>void; height?:number; meshCfg?:MeshCheckCfg }) {
   const mountRef = useRef<HTMLDivElement>(null)
@@ -263,6 +312,7 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
   const [err, setErr] = useState(false)
   // 메시 이상이 어떻게 시각화됐는지(국소 결함 하이라이트 vs 전역 반전 앞/뒷면 색 구분) — 안내 문구용
   const [issueMode, setIssueMode] = useState<'local'|'global'|null>(null)
+  const [issueRegions, setIssueRegions] = useState<MeshRegion[]>([])
 
   useEffect(() => {
     if (!file) return
@@ -276,9 +326,10 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
     let highlightMaterial: THREE.Material | null = null
     let wireframeGeometry: THREE.BufferGeometry | null = null
     let wireframeMaterial: THREE.Material | null = null
+    let labelSprites: any[] = []
     let ro: ResizeObserver | null = null
     let animId = 0
-    setLoading(true); setErr(false); setIssueMode(null)
+    setLoading(true); setErr(false); setIssueMode(null); setIssueRegions([])
 
     file.arrayBuffer().then(async buf => {
       if (disposed) return
@@ -374,6 +425,20 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
             wireframeGeometry = new THREE.WireframeGeometry(highlightGeometry)
             wireframeMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true, opacity: 0.9 })
             scene.add(new THREE.LineSegments(wireframeGeometry, wireframeMaterial))
+            // 결함 영역마다 번호 배지를 해당 위치(영역 중심)에 3D로 표시 — 아래 설명 목록의 번호와 일치
+            const modelSize = Math.max(bbox.x, bbox.y, bbox.z) || 10
+            meshIssue.regions.forEach(rg => {
+              let cx=0, cy=0, cz=0, n=0
+              rg.tris.forEach(t => { const i=t*9; for (const c of [i,i+3,i+6]) { cx+=verts[c]; cy+=verts[c+1]; cz+=verts[c+2]; n++ } })
+              if (n === 0) return
+              const badge = makeNumberBadge(rg.no)
+              badge.position.set(cx/n, cy/n, cz/n)
+              const s = modelSize * 0.14
+              badge.scale.set(s, s, 1)
+              badge.renderOrder = 999
+              scene.add(badge); labelSprites.push(badge)
+            })
+            setIssueRegions(meshIssue.regions)
             setIssueMode('local')
           }
         }
@@ -419,6 +484,7 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
       try { (highlightMaterial as any)?.dispose?.() } catch {}
       try { wireframeGeometry?.dispose() } catch {}
       try { (wireframeMaterial as any)?.dispose?.() } catch {}
+      try { labelSprites.forEach(sp => { sp.material?.map?.dispose?.(); sp.material?.dispose?.() }) } catch {}
       if (renderer) {
         renderer.dispose()
         const dom = renderer.domElement
@@ -451,10 +517,30 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
         </div>
       )}
       {issueMode && (
-        <div style={{padding:'7px 10px',borderTop:'1px solid #fca5a5',background:'#fef2f2',fontSize:11,color:'#b91c1c',lineHeight:1.5}}>
-          {issueMode === 'global'
-            ? '빨간색으로 보이는 면 = 모델 전체 방향이 뒤집혀 있습니다(전역 반전).'
-            : '빨간색·흰색 윤곽선 부분에서 메시 이상(구멍 또는 뒤집힌 면)이 감지되었습니다.'}
+        <div style={{padding:'9px 11px',borderTop:'1px solid #fca5a5',background:'#fef2f2',fontSize:11,color:'#b91c1c',lineHeight:1.55}}>
+          <div style={{fontWeight:800,marginBottom:4}}>⚠ 모델 파일에서 출력 문제 요인이 감지되었습니다</div>
+          {issueMode === 'global' ? (
+            <div>모델 <b>전체 면 방향이 뒤집혀</b> 있습니다(전역 반전). 빨간색으로 보이는 면이 뒤집힌 면이며, 출력 전 노멀(면 방향) 재계산이 필요합니다.</div>
+          ) : (
+            <>
+              <div style={{marginBottom:5}}>빨간색으로 표시된 부분이 문제 지점입니다. 3D 화면의 번호와 아래 번호가 같습니다.</div>
+              <div style={{display:'grid',gap:3}}>
+                {issueRegions.map(r => (
+                  <div key={r.no} style={{display:'flex',gap:6,alignItems:'flex-start'}}>
+                    <span style={{flexShrink:0,width:16,height:16,borderRadius:'50%',background:'#ef4444',color:'#fff',fontWeight:700,fontSize:10,display:'flex',alignItems:'center',justifyContent:'center',marginTop:1}}>{r.no}</span>
+                    <span>
+                      <b>{r.reason === 'flip' ? '뒤집힌 면 / 비정상 위상' : '구멍(열린 경계)'}</b>
+                      {' — '}
+                      {r.reason === 'flip'
+                        ? '면 방향이 반대이거나 면이 겹쳐 있어, 슬라이서가 안/밖을 잘못 인식해 출력 오류가 날 수 있습니다.'
+                        : '면이 닫히지 않은 열린 경계입니다. 출력 시 형상이 새거나 결손이 생길 수 있습니다.'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div style={{marginTop:5,color:'#9ca3af'}}>※ 참고용 자동 감지입니다. 이대로 접수하셔도 담당자가 확인 후 진행합니다.</div>
+            </>
+          )}
         </div>
       )}
     </div>
