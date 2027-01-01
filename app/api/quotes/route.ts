@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/admin-auth'
 import { getSupabaseAdmin } from '@/lib/supabase'
-import { calcPrice, calcDays, normalizeSettings, calcPriceFDM, calcPriceV2, ACTIVE_STATUSES, METHODS } from '@/lib/constants'
+import { calcPrice, calcDays, normalizeSettings, calcPriceFDM, calcPriceV2, ACTIVE_STATUSES, METHODS, krw, priceBreakdown, normalizeShippingTiers, freeShipThreshold, computeShipFeeFromItems } from '@/lib/constants'
 import { Resend } from 'resend'
 import crypto from 'crypto'
 
@@ -264,6 +264,21 @@ export async function POST(req: NextRequest) {
 
     console.log('[EMAIL] FROM:', fromEmail, '/ TO(고객):', email, '/ TO(관리자):', adminEmail, '/ SITE:', siteUrl)
 
+    // 배송비(무게 구간) 계산 — 접수 확인 메일 금액 표기용(출력비·부가세·배송비·합계)
+    let shipTiersVal: any = undefined, freeAtVal = 0
+    try {
+      const { data: shipRow } = await supabaseAdmin.from('settings').select('value').eq('key', 'shipping_tiers').single()
+      shipTiersVal = normalizeShippingTiers(shipRow?.value)
+      freeAtVal = freeShipThreshold(shipRow?.value)
+    } catch { /* 설정 없으면 기본값 */ }
+    const shipCalc = computeShipFeeFromItems((data as any)?.items, shipTiersVal, freeAtVal, auto_price)
+    const bd = shipCalc.noItems
+      ? priceBreakdown(auto_price)
+      : priceBreakdown(auto_price, shipCalc.shipUnknown ? 0 : (shipCalc.shipFee ?? 0))
+    const shipCellText = shipCalc.noItems ? krw(bd.shipping)
+      : shipCalc.shipUnknown ? '담당자 확정'
+      : shipCalc.freeShip ? '무료' : krw(bd.shipping)
+
     const customerEmailPromise = resend.emails.send({
       from: fromEmail,
       to: email,
@@ -281,8 +296,14 @@ export async function POST(req: NextRequest) {
             <tr style="border-bottom:1px solid #f3f4f6;"><td style="padding:10px 0;color:#6b7280;">색상</td><td style="padding:10px 0;">${esc(color)}</td></tr>
             <tr style="border-bottom:1px solid #f3f4f6;"><td style="padding:10px 0;color:#6b7280;">수량</td><td style="padding:10px 0;">${qty}개</td></tr>
             ${file_name ? `<tr style="border-bottom:1px solid #f3f4f6;"><td style="padding:10px 0;color:#6b7280;">파일명</td><td style="padding:10px 0;">${esc(file_name)}</td></tr>` : ''}
-            ${auto_price ? `<tr><td style="padding:10px 0;color:#6b7280;">예상 금액</td><td style="padding:10px 0;font-weight:700;font-size:16px;color:#15803d;">₩${auto_price.toLocaleString('ko-KR')} (VAT 별도)</td></tr>` : ''}
+            ${auto_price ? `
+            <tr style="border-bottom:1px solid #f3f4f6;"><td style="padding:9px 0;color:#6b7280;">출력비(공급가)</td><td style="padding:9px 0;text-align:right;">${krw(bd.supply)}</td></tr>
+            <tr style="border-bottom:1px solid #f3f4f6;"><td style="padding:9px 0;color:#6b7280;">부가세(10%)</td><td style="padding:9px 0;text-align:right;">${krw(bd.vat)}</td></tr>
+            <tr style="border-bottom:1px solid #f3f4f6;"><td style="padding:9px 0;color:#6b7280;">배송비</td><td style="padding:9px 0;text-align:right;">${shipCellText}</td></tr>
+            <tr><td style="padding:11px 0;color:#1a1a1a;font-weight:700;">합계 (VAT·배송비 포함)</td><td style="padding:11px 0;text-align:right;font-weight:800;font-size:16px;color:#15803d;">${shipCalc.shipUnknown ? krw(bd.total) + ' + 배송비(담당자 확정)' : krw(bd.total)}</td></tr>
+            ` : ''}
           </table>
+          ${auto_price ? `<p style="color:#9ca3af;font-size:12px;margin:-8px 0 20px;">※ 예상 금액입니다. 담당자 검토 후 확정 금액을 다시 안내드립니다.</p>` : ''}
           ${note ? `<div style="background:#f9fafb;border-radius:8px;padding:12px 16px;margin-bottom:20px;font-size:13px;color:#374151;"><b>요청 사항:</b> ${esc(note)}</div>` : ''}
           ${data.tracking_code ? `
           <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:16px;margin-bottom:20px;">

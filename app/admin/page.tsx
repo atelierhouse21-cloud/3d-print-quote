@@ -3,7 +3,7 @@ import { useState, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { parseStlToTriangleSoup } from '@/lib/stl'
-import { METHODS, krw, calcDays, COURIERS, normalizeSettings, defaultMethodCfg, DEFAULT_DENSITY, DEFAULT_COEFF, RETENTION_MS , priceBreakdown, normalizeShippingTiers, DEFAULT_SHIPPING_TIERS, freeShipThreshold, DEFAULT_MESH_CHECK, normalizeMeshCheck} from '@/lib/constants'
+import { METHODS, krw, calcDays, COURIERS, normalizeSettings, defaultMethodCfg, DEFAULT_DENSITY, DEFAULT_COEFF, RETENTION_MS , priceBreakdown, normalizeShippingTiers, DEFAULT_SHIPPING_TIERS, freeShipThreshold, DEFAULT_MESH_CHECK, normalizeMeshCheck, computeShipFeeFromItems} from '@/lib/constants'
 import type { Quote, PrintOptions, MethodCfg, MaterialCfg, QualityCfg, ShippingTier, MeshCheckCfg } from '@/lib/constants'
 import { parseStepToTriangleSoup } from '@/lib/occt'
 
@@ -1265,12 +1265,23 @@ export default function AdminPage() {
           <Info label="수량"     value={`${sel.qty}개`} />
           <Info label="자동 견적가(합계)" value={krw(sel.auto_price)||'-'} bold />
         </div>
-        {(() => { const b = priceBreakdown(sel.auto_price); return (
+        {(() => {
+          const ship = computeShipFeeFromItems((sel as any).items, shipTiers, Number(freeThreshold) || 0, sel.auto_price)
+          const b = ship.noItems
+            ? priceBreakdown(sel.auto_price)
+            : priceBreakdown(sel.auto_price, ship.shipUnknown ? 0 : (ship.shipFee ?? 0))
+          const shipText = ship.noItems ? krw(b.shipping)
+            : ship.shipUnknown ? '담당자 확정'
+            : ship.freeShip ? '무료'
+            : krw(b.shipping)
+          const shipLabel = (!ship.noItems && !ship.shipUnknown && ship.totalWeightKg > 0)
+            ? `배송비 (약 ${ship.totalWeightKg.toFixed(1)}kg)` : '배송비'
+          return (
           <div style={{ marginTop:10, paddingTop:10, borderTop:'1px solid #e5e7eb', display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:10 }}>
             <Info label="공급가" value={krw(b.supply)} />
             <Info label="부가세(10%)" value={krw(b.vat)} />
-            <Info label="배송비" value={krw(b.shipping)} />
-            <Info label="합계(VAT·배송 포함)" value={krw(b.total)} bold />
+            <Info label={shipLabel} value={shipText} />
+            <Info label="합계(VAT·배송 포함)" value={ship.shipUnknown ? `${krw(b.total)}+배송` : krw(b.total)} bold />
           </div>
         )})()}
         {sel.note && (

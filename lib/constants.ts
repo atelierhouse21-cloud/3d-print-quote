@@ -284,6 +284,26 @@ export function priceBreakdown(supply: number | null | undefined, shipping?: num
   return { supply: s, vat, shipping: ship, total: s + vat + ship }
 }
 
+// 견적서 항목(items)의 추정 무게 합으로 배송비를 계산(고객/관리자/이메일 공용).
+// 무게 미상(담당자 견적·부피 없음 등)이 하나라도 있으면 shipFee=null(담당자 확정).
+// 항목 배열이 없으면 noItems=true(레거시 견적 → 호출부가 기존 고정 배송비로 대체).
+export function computeShipFeeFromItems(
+  items: any[] | null | undefined,
+  tiers: ShippingTier[] | undefined,
+  freeThreshold: number,
+  supply: number | null | undefined,
+): { shipUnknown: boolean; totalWeightKg: number; freeShip: boolean; shipFee: number | null; noItems: boolean } {
+  const list = Array.isArray(items) ? items : []
+  if (list.length === 0) return { shipUnknown: false, totalWeightKg: 0, freeShip: false, shipFee: null, noItems: true }
+  const isManual = (it: any) => it?.manualReview === true || !it?.calc || !(Number(it?.vol) > 0)
+  const shipUnknown = list.some(isManual)
+  const totalWeightKg = list.reduce((s: number, it: any) => s + (isManual(it) ? 0 : (Number(it?.calc?.mass) || 0)), 0) / 1000
+  const sup = Number(supply) || 0
+  const freeShip = !shipUnknown && freeThreshold > 0 && sup >= freeThreshold
+  const shipFee = shipUnknown ? null : (freeShip ? 0 : shippingForWeight(totalWeightKg, tiers))
+  return { shipUnknown, totalWeightKg, freeShip, shipFee, noItems: false }
+}
+
 // 진행 중(배송준비 단계 미만)으로 간주하는 상태 — 혼잡/마감 판정의 기준
 export const ACTIVE_STATUSES = ['pending', 'approved', 'payment_confirmed', 'printing', 'post_processing']
 
