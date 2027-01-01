@@ -311,6 +311,7 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
   const controlsRef = useRef<any>(null)
   const homeRef = useRef<{ pos:any; target:any }|null>(null)
   const regionFociRef = useRef<{ no:number; center:any; radius:number }[]>([])
+  const labelSpritesRef = useRef<any[]>([])
   const [activeRegion, setActiveRegion] = useState<number|null>(null)
   const [info, setInfo] = useState<STLInfo|null>(null)
   const [loading, setLoading] = useState(true)
@@ -449,6 +450,7 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
               scene.add(badge); labelSprites.push(badge)
             })
             regionFociRef.current = foci
+            labelSpritesRef.current = labelSprites
             setIssueRegions(meshIssue.regions)
             setIssueMode('local')
           }
@@ -522,12 +524,15 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
     cam.position.copy(f.center).addScaledVector(dir, dist)
     cam.near = Math.max(dist / 200, 0.01); cam.updateProjectionMatrix()
     ctr.update()
+    // 확대 시 번호 배지는 숨겨 문제 부위(빨간 면)만 크게 보이도록 한다.
+    labelSpritesRef.current.forEach(sp => { sp.visible = false })
     setActiveRegion(no)
   }
   const resetView = () => {
     const cam = cameraRef.current, ctr = controlsRef.current, home = homeRef.current
     if (!cam || !ctr || !home) return
     cam.position.copy(home.pos); ctr.target.copy(home.target); ctr.update()
+    labelSpritesRef.current.forEach(sp => { sp.visible = true })
     setActiveRegion(null)
   }
 
