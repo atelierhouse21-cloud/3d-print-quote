@@ -157,8 +157,44 @@ function signedVolumeMm3(v: Float32Array): number {
 // globallyInverted는 특정 위치가 아니라 모델 전체 방향이 반전된 경우라, 위치 표시 대신
 // 앞/뒷면을 다른 색으로 렌더링해서 "전체가 뒤집혔다"는 것 자체를 보여준다.
 // 결함 영역(번호 안내용): 인접한 문제 삼각형들을 한 덩어리로 묶고 원인을 표시.
-type MeshRegion = { no: number; reason: 'hole'|'flip'; count: number; tris: number[] }
+type MeshRegion = { no: number; reason: 'hole'|'flip'|'debris'; count: number; tris: number[] }
 type MeshIssue = { hasIssue: boolean; badTriangles: number[]; globallyInverted: boolean; regions: MeshRegion[] }
+
+// 미세 부스러기(잡티 셸) 감지: 본체와 분리된 아주 작은 덩어리들의 삼각형 목록을 반환.
+// 개체수(countObjects)에서는 이런 잡티를 무시하지만, 여기서는 따로 찾아 고객에게 시각 안내한다.
+// 판정 기준은 countObjects와 동일(전체 대비 삼각형 1% 미만 '그리고' 최대 덩어리 대비 크기 5% 미만).
+function detectJunkShells(v: Float32Array): number[][] {
+  const TOL = 0.05, JUNK_TRI_RATIO = 0.01, JUNK_SIZE_RATIO = 0.05, q = 1 / TOL
+  const id = new Map<string, number>(); let next = 0
+  const getId = (i: number) => { const k = `${Math.round(v[i]*q)},${Math.round(v[i+1]*q)},${Math.round(v[i+2]*q)}`; let x = id.get(k); if (x === undefined) { x = next++; id.set(k, x) } return x }
+  const triCount = Math.floor(v.length / 9)
+  if (triCount === 0) return []
+  const triVid: [number, number, number][] = new Array(triCount)
+  for (let t = 0; t < triCount; t++) { const i = t*9; triVid[t] = [getId(i), getId(i+3), getId(i+6)] }
+  const parent = new Array(next); for (let i = 0; i < next; i++) parent[i] = i
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] } return x }
+  const union = (a: number, b: number) => { const ra=find(a), rb=find(b); if (ra!==rb) parent[ra]=rb }
+  for (const t of triVid) { union(t[0], t[1]); union(t[1], t[2]) }
+  type Agg = { tris:number[]; minx:number;miny:number;minz:number; maxx:number;maxy:number;maxz:number }
+  const comp = new Map<number, Agg>()
+  for (let t = 0; t < triCount; t++) {
+    const r = find(triVid[t][0])
+    let a = comp.get(r)
+    if (!a) { a = { tris:[], minx:Infinity,miny:Infinity,minz:Infinity, maxx:-Infinity,maxy:-Infinity,maxz:-Infinity }; comp.set(r, a) }
+    a.tris.push(t)
+    const i = t*9
+    for (let k = 0; k < 9; k += 3) { const x=v[i+k], y=v[i+k+1], z=v[i+k+2]; if(x<a.minx)a.minx=x; if(y<a.miny)a.miny=y; if(z<a.minz)a.minz=z; if(x>a.maxx)a.maxx=x; if(y>a.maxy)a.maxy=y; if(z>a.maxz)a.maxz=z }
+  }
+  const aggs = Array.from(comp.values())
+  const diag = (a:Agg) => { const dx=a.maxx-a.minx, dy=a.maxy-a.miny, dz=a.maxz-a.minz; return Math.sqrt(dx*dx+dy*dy+dz*dz) }
+  let maxDiag = 0; for (const a of aggs) { const d = diag(a); if (d > maxDiag) maxDiag = d }
+  const junk: number[][] = []
+  for (const a of aggs) {
+    const isJunk = (a.tris.length / triCount < JUNK_TRI_RATIO) && (maxDiag > 0 && diag(a) / maxDiag < JUNK_SIZE_RATIO)
+    if (isJunk) junk.push(a.tris)
+  }
+  return junk
+}
 
 // 문제 삼각형들을 정점 공유 기준으로 덩어리(영역)로 묶어 번호·원인·중심 계산에 쓸 삼각형 목록을 만든다.
 function clusterMeshRegions(
@@ -284,6 +320,25 @@ function computeMeshWarnings(v: Float32Array, geometry: any, meshCfg: MeshCheckC
     if (meshIssue.hasIssue) warnings.push('mesh')
   } catch { meshIssue = null }
   if (detectThinWalls(geometry, v)) warnings.push('thin')
+  // 미세 부스러기(잡티 셸): 개체수에서는 무시하되, 고객에게 번호로 시각 안내.
+  // 자동견적 흐름은 유지하기 위해 'mesh' 경고(=담당자 견적 전환)는 추가하지 않고 표시용으로만 반영.
+  try {
+    if (!meshIssue || !meshIssue.globallyInverted) {
+      const junk = detectJunkShells(v)
+      if (junk.length) {
+        const base = meshIssue ?? { hasIssue: false, badTriangles: [], globallyInverted: false, regions: [] }
+        const regions = base.regions.slice()
+        let badTriangles = base.badTriangles.slice()
+        junk.sort((a, b) => b.length - a.length)
+        for (const tris of junk) {
+          if (regions.length >= 8) break
+          regions.push({ no: regions.length + 1, reason: 'debris', count: tris.length, tris })
+          badTriangles = badTriangles.concat(tris)
+        }
+        meshIssue = { hasIssue: true, badTriangles, globallyInverted: false, regions }
+      }
+    }
+  } catch {}
   return { warnings, meshIssue }
 }
 
@@ -515,8 +570,11 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
     const f = regionFociRef.current.find(x => x.no === no)
     if (!cam || !ctr || !home || !f) return
     const homeDist = home.pos.distanceTo(home.target)
-    // homeDist는 모델 전체가 보이는 거리 → 1/12로 줄여 12배 이상 확대. 단 영역이 크면 영역이 꽉 차게.
-    const dist = Math.max(homeDist / 12, f.radius * 2.2, 0.05)
+    // 영역이 화면에 꽉 차도록 맞추되(fitDist), 최소 10배 이상 확대(= homeDist/10 이하)로 보장.
+    // 미세 부스러기처럼 아주 작은 영역은 fitDist가 작아 더 크게 확대된다.
+    const fov = (cam.fov || 35) * Math.PI / 180
+    const fitDist = (f.radius || homeDist * 0.01) / Math.tan(fov / 2) * 1.8
+    const dist = Math.max(0.05, Math.min(fitDist, homeDist / 10))
     let dir = new THREE.Vector3().subVectors(cam.position, ctr.target)
     if (dir.lengthSq() < 1e-6) dir.set(0.55, 0.4, 0.95)
     dir.normalize()
@@ -580,10 +638,12 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
                       border:'1px solid '+(activeRegion===r.no?'#ef4444':'#fecaca'), borderRadius:8, padding:6}}>
                     <span style={{flexShrink:0,width:22,height:22,borderRadius:'50%',background:'#ef4444',color:'#fff',fontWeight:800,fontSize:12,display:'flex',alignItems:'center',justifyContent:'center'}}>{r.no}</span>
                     <span style={{flex:1}}>
-                      <span style={{display:'block',fontWeight:700,marginBottom:1}}>{r.reason === 'flip' ? '뒤집힌 면 / 비정상 위상' : '구멍(열린 경계)'}</span>
+                      <span style={{display:'block',fontWeight:700,marginBottom:1}}>{r.reason === 'flip' ? '뒤집힌 면 / 비정상 위상' : r.reason === 'debris' ? '미세 부스러기 (떨어진 작은 조각)' : '구멍(열린 경계)'}</span>
                       <span style={{color:'#9f1239'}}>
                         {r.reason === 'flip'
                           ? '면 방향이 반대이거나 면이 겹쳐 있어, 슬라이서가 안/밖을 잘못 인식해 출력 오류가 날 수 있습니다.'
+                          : r.reason === 'debris'
+                          ? '본체와 분리된 아주 작은 파편입니다. 출력 전 제거가 필요하며, 의도된 부품이라면 요청사항에 적어 주세요.'
                           : '면이 닫히지 않은 열린 경계입니다. 출력 시 형상이 새거나 결손이 생길 수 있습니다.'}
                       </span>
                       <span style={{display:'block',color:'#ef4444',fontSize:10,fontWeight:700,marginTop:2}}>클릭하면 확대 ↗</span>
