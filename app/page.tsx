@@ -307,6 +307,11 @@ function makeNumberBadge(no: number): any {
 type STLInfo = { x:number; y:number; z:number; volume:number; surfaceArea:number; objectCount:number|null; warnings:string[] }
 function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }: { file:File; onAnalyzed:(i:STLInfo)=>void; height?:number; meshCfg?:MeshCheckCfg }) {
   const mountRef = useRef<HTMLDivElement>(null)
+  const cameraRef = useRef<any>(null)
+  const controlsRef = useRef<any>(null)
+  const homeRef = useRef<{ pos:any; target:any }|null>(null)
+  const regionFociRef = useRef<{ no:number; center:any; radius:number }[]>([])
+  const [activeRegion, setActiveRegion] = useState<number|null>(null)
   const [info, setInfo] = useState<STLInfo|null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState(false)
@@ -329,7 +334,7 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
     let labelSprites: any[] = []
     let ro: ResizeObserver | null = null
     let animId = 0
-    setLoading(true); setErr(false); setIssueMode(null); setIssueRegions([])
+    setLoading(true); setErr(false); setIssueMode(null); setIssueRegions([]); setActiveRegion(null)
 
     file.arrayBuffer().then(async buf => {
       if (disposed) return
@@ -427,27 +432,36 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
             scene.add(new THREE.LineSegments(wireframeGeometry, wireframeMaterial))
             // 결함 영역마다 번호 배지를 해당 위치(영역 중심)에 3D로 표시 — 아래 설명 목록의 번호와 일치
             const modelSize = Math.max(bbox.x, bbox.y, bbox.z) || 10
+            const foci: { no:number; center:any; radius:number }[] = []
             meshIssue.regions.forEach(rg => {
               let cx=0, cy=0, cz=0, n=0
               rg.tris.forEach(t => { const i=t*9; for (const c of [i,i+3,i+6]) { cx+=verts[c]; cy+=verts[c+1]; cz+=verts[c+2]; n++ } })
               if (n === 0) return
+              const center = new THREE.Vector3(cx/n, cy/n, cz/n)
+              let rad = 0
+              rg.tris.forEach(t => { const i=t*9; for (const c of [i,i+3,i+6]) { const dx=verts[c]-center.x, dy=verts[c+1]-center.y, dz=verts[c+2]-center.z; rad=Math.max(rad, Math.sqrt(dx*dx+dy*dy+dz*dz)) } })
+              foci.push({ no: rg.no, center, radius: rad || modelSize*0.02 })
               const badge = makeNumberBadge(rg.no)
-              badge.position.set(cx/n, cy/n, cz/n)
+              badge.position.copy(center)
               const s = modelSize * 0.14
               badge.scale.set(s, s, 1)
               badge.renderOrder = 999
               scene.add(badge); labelSprites.push(badge)
             })
+            regionFociRef.current = foci
             setIssueRegions(meshIssue.regions)
             setIssueMode('local')
           }
         }
 
+        cameraRef.current = camera
         controls = new OrbitControls(camera, renderer.domElement)
         controls.enableDamping = true
         controls.dampingFactor = 0.1
         controls.target.set(0, 0, 0)
         controls.update()
+        controlsRef.current = controls
+        homeRef.current = { pos: camera.position.clone(), target: controls.target.clone() }
 
         const animate = () => {
           if (disposed || !renderer) return
@@ -493,6 +507,30 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
     }
   }, [file, height, meshCfg.vertexMergeMm, meshCfg.anomalyThreshold])
 
+  // 번호 클릭 시 해당 결함 부위를 미리보기 화면에서 크게(10배 이상) 확대
+  const focusRegion = (no: number) => {
+    const cam = cameraRef.current, ctr = controlsRef.current, home = homeRef.current
+    const f = regionFociRef.current.find(x => x.no === no)
+    if (!cam || !ctr || !home || !f) return
+    const homeDist = home.pos.distanceTo(home.target)
+    // homeDist는 모델 전체가 보이는 거리 → 1/12로 줄여 12배 이상 확대. 단 영역이 크면 영역이 꽉 차게.
+    const dist = Math.max(homeDist / 12, f.radius * 2.2, 0.05)
+    let dir = new THREE.Vector3().subVectors(cam.position, ctr.target)
+    if (dir.lengthSq() < 1e-6) dir.set(0.55, 0.4, 0.95)
+    dir.normalize()
+    ctr.target.copy(f.center)
+    cam.position.copy(f.center).addScaledVector(dir, dist)
+    cam.near = Math.max(dist / 200, 0.01); cam.updateProjectionMatrix()
+    ctr.update()
+    setActiveRegion(no)
+  }
+  const resetView = () => {
+    const cam = cameraRef.current, ctr = controlsRef.current, home = homeRef.current
+    if (!cam || !ctr || !home) return
+    cam.position.copy(home.pos); ctr.target.copy(home.target); ctr.update()
+    setActiveRegion(null)
+  }
+
   return (
     <div style={{borderRadius:10,overflow:'hidden',border:'1.5px solid #e5e7eb'}}>
       <div ref={mountRef} style={{position:'relative',background:'#eef1f5',height,touchAction:'none'}}>
@@ -518,27 +556,37 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
       )}
       {issueMode && (
         <div style={{padding:'9px 11px',borderTop:'1px solid #fca5a5',background:'#fef2f2',fontSize:11,color:'#b91c1c',lineHeight:1.55}}>
-          <div style={{fontWeight:800,marginBottom:4}}>⚠ 모델 파일에서 출력 문제 요인이 감지되었습니다</div>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8,marginBottom:5}}>
+            <div style={{fontWeight:800}}>⚠ 모델 파일에서 출력 문제 요인이 감지되었습니다</div>
+            {issueMode === 'local' && activeRegion !== null && (
+              <button onClick={resetView} style={{flexShrink:0,fontSize:10,color:'#b91c1c',background:'#fff',border:'1px solid #fca5a5',borderRadius:6,padding:'3px 8px',cursor:'pointer',fontWeight:700}}>전체 보기</button>
+            )}
+          </div>
           {issueMode === 'global' ? (
             <div>모델 <b>전체 면 방향이 뒤집혀</b> 있습니다(전역 반전). 빨간색으로 보이는 면이 뒤집힌 면이며, 출력 전 노멀(면 방향) 재계산이 필요합니다.</div>
           ) : (
             <>
-              <div style={{marginBottom:5}}>빨간색으로 표시된 부분이 문제 지점입니다. 3D 화면의 번호와 아래 번호가 같습니다.</div>
-              <div style={{display:'grid',gap:3}}>
+              <div style={{marginBottom:6}}>아래 번호를 누르면 해당 부위를 확대해서 보여드립니다. 3D 화면의 번호와 같습니다.</div>
+              <div style={{display:'grid',gap:5}}>
                 {issueRegions.map(r => (
-                  <div key={r.no} style={{display:'flex',gap:6,alignItems:'flex-start'}}>
-                    <span style={{flexShrink:0,width:16,height:16,borderRadius:'50%',background:'#ef4444',color:'#fff',fontWeight:700,fontSize:10,display:'flex',alignItems:'center',justifyContent:'center',marginTop:1}}>{r.no}</span>
-                    <span>
-                      <b>{r.reason === 'flip' ? '뒤집힌 면 / 비정상 위상' : '구멍(열린 경계)'}</b>
-                      {' — '}
-                      {r.reason === 'flip'
-                        ? '면 방향이 반대이거나 면이 겹쳐 있어, 슬라이서가 안/밖을 잘못 인식해 출력 오류가 날 수 있습니다.'
-                        : '면이 닫히지 않은 열린 경계입니다. 출력 시 형상이 새거나 결손이 생길 수 있습니다.'}
+                  <button key={r.no} onClick={()=>focusRegion(r.no)}
+                    style={{display:'flex',gap:8,alignItems:'stretch',textAlign:'left',width:'100%',cursor:'pointer',
+                      background: activeRegion===r.no ? '#fee2e2' : '#fff',
+                      border:'1px solid '+(activeRegion===r.no?'#ef4444':'#fecaca'), borderRadius:8, padding:6}}>
+                    <span style={{flexShrink:0,width:22,height:22,borderRadius:'50%',background:'#ef4444',color:'#fff',fontWeight:800,fontSize:12,display:'flex',alignItems:'center',justifyContent:'center'}}>{r.no}</span>
+                    <span style={{flex:1}}>
+                      <span style={{display:'block',fontWeight:700,marginBottom:1}}>{r.reason === 'flip' ? '뒤집힌 면 / 비정상 위상' : '구멍(열린 경계)'}</span>
+                      <span style={{color:'#9f1239'}}>
+                        {r.reason === 'flip'
+                          ? '면 방향이 반대이거나 면이 겹쳐 있어, 슬라이서가 안/밖을 잘못 인식해 출력 오류가 날 수 있습니다.'
+                          : '면이 닫히지 않은 열린 경계입니다. 출력 시 형상이 새거나 결손이 생길 수 있습니다.'}
+                      </span>
+                      <span style={{display:'block',color:'#ef4444',fontSize:10,fontWeight:700,marginTop:2}}>클릭하면 확대 ↗</span>
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
-              <div style={{marginTop:5,color:'#9ca3af'}}>※ 참고용 자동 감지입니다. 이대로 접수하셔도 담당자가 확인 후 진행합니다.</div>
+              <div style={{marginTop:6,color:'#9ca3af'}}>※ 참고용 자동 감지입니다. 이대로 접수하셔도 담당자가 확인 후 진행합니다.</div>
             </>
           )}
         </div>
