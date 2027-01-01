@@ -697,6 +697,7 @@ export default function AdminPage() {
     if (activeCount === 0) { alert('최소 1개의 출력 방식을 활성화해야 합니다.'); return }
     if (!meshCfg.vertexMergeMm || meshCfg.vertexMergeMm <= 0) { alert('메시 이상 감지: 정점 병합 오차 범위를 0보다 크게 입력하세요.'); return }
     if (meshCfg.anomalyThreshold < 0) { alert('메시 이상 감지: 이상 변 임계값을 0 이상으로 입력하세요.'); return }
+    if (meshCfg.junkEnabled && (meshCfg.junkTriPct <= 0 || meshCfg.junkSizePct <= 0)) { alert('미세 부스러기 감지: 삼각형/크기 비율 임계값을 0보다 크게 입력하세요.'); return }
 
     if (!confirm('설정을 저장하시겠습니까?')) return
     setSavingSettings(true)
@@ -1634,6 +1635,33 @@ export default function AdminPage() {
                     <p style={{ fontSize:11, color:'#6b7280', margin:'6px 0 0' }}>
                       위 병합 오차로 인해 생기는 사소한 경계 오차(보통 1~2개)는 무시하고, 이 값을 초과하는 이상이 감지될 때만
                       실제 결함으로 판정합니다. 너무 높이면 작은 구멍 같은 실제 결함을 놓칠 수 있습니다. 기본값은 2입니다.
+                    </p>
+                  </div>
+                  <div style={{ borderTop:'1px dashed #e5e7eb', paddingTop:14 }}>
+                    <label style={{ display:'flex', alignItems:'center', gap:8, cursor:'pointer', marginBottom:8 }}>
+                      <input type="checkbox" checked={meshCfg.junkEnabled}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, junkEnabled: e.target.checked })); setSettingsDirty(true) }}
+                        style={{ width:16, height:16, cursor:'pointer' }} />
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af' }}>미세 부스러기(떨어진 작은 조각) 감지 사용</span>
+                    </label>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap', marginBottom:8, opacity: meshCfg.junkEnabled ? 1 : 0.45 }}>
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af', width:150 }}>삼각형 비율 임계</span>
+                      <input type="number" step="0.1" min={0.01} disabled={!meshCfg.junkEnabled} value={meshCfg.junkTriPct}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, junkTriPct: parseFloat(e.target.value) || 0 })); setSettingsDirty(true) }}
+                        style={{ width:100, padding:'8px 10px', border:'1px solid #d1d5db', borderRadius:8, fontSize:14, fontWeight:700, textAlign:'center' as const }} />
+                      <span style={{ fontSize:12, color:'#374151' }}>% 미만</span>
+                    </div>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap', opacity: meshCfg.junkEnabled ? 1 : 0.45 }}>
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af', width:150 }}>크기 비율 임계</span>
+                      <input type="number" step="0.5" min={0.1} disabled={!meshCfg.junkEnabled} value={meshCfg.junkSizePct}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, junkSizePct: parseFloat(e.target.value) || 0 })); setSettingsDirty(true) }}
+                        style={{ width:100, padding:'8px 10px', border:'1px solid #d1d5db', borderRadius:8, fontSize:14, fontWeight:700, textAlign:'center' as const }} />
+                      <span style={{ fontSize:12, color:'#374151' }}>% 미만</span>
+                    </div>
+                    <p style={{ fontSize:11, color:'#6b7280', margin:'6px 0 0' }}>
+                      전체 삼각형 수 대비 <b>삼각형 비율</b> 미만 &quot;이고&quot; 가장 큰 덩어리 대비 <b>크기 비율</b> 미만인 분리 조각을
+                      미세 부스러기로 보고 고객에게 번호로 안내합니다(자동 견적은 그대로 진행). <b>값을 키우면</b> 더 큰 조각까지
+                      부스러기로 잡습니다. 기본값은 삼각형 1% · 크기 5%입니다.
                     </p>
                   </div>
                   <button onClick={() => { setMeshCfg({ ...DEFAULT_MESH_CHECK }); setSettingsDirty(true) }}

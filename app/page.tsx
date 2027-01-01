@@ -163,8 +163,11 @@ type MeshIssue = { hasIssue: boolean; badTriangles: number[]; globallyInverted: 
 // 미세 부스러기(잡티 셸) 감지: 본체와 분리된 아주 작은 덩어리들의 삼각형 목록을 반환.
 // 개체수(countObjects)에서는 이런 잡티를 무시하지만, 여기서는 따로 찾아 고객에게 시각 안내한다.
 // 판정 기준은 countObjects와 동일(전체 대비 삼각형 1% 미만 '그리고' 최대 덩어리 대비 크기 5% 미만).
-function detectJunkShells(v: Float32Array): number[][] {
-  const TOL = 0.05, JUNK_TRI_RATIO = 0.01, JUNK_SIZE_RATIO = 0.05, q = 1 / TOL
+function detectJunkShells(v: Float32Array, cfg: MeshCheckCfg): number[][] {
+  if (cfg.junkEnabled === false) return []
+  const TOL = 0.05, q = 1 / TOL
+  const JUNK_TRI_RATIO = (cfg.junkTriPct || 1) / 100
+  const JUNK_SIZE_RATIO = (cfg.junkSizePct || 5) / 100
   const id = new Map<string, number>(); let next = 0
   const getId = (i: number) => { const k = `${Math.round(v[i]*q)},${Math.round(v[i+1]*q)},${Math.round(v[i+2]*q)}`; let x = id.get(k); if (x === undefined) { x = next++; id.set(k, x) } return x }
   const triCount = Math.floor(v.length / 9)
@@ -324,7 +327,7 @@ function computeMeshWarnings(v: Float32Array, geometry: any, meshCfg: MeshCheckC
   // 자동견적 흐름은 유지하기 위해 'mesh' 경고(=담당자 견적 전환)는 추가하지 않고 표시용으로만 반영.
   try {
     if (!meshIssue || !meshIssue.globallyInverted) {
-      const junk = detectJunkShells(v)
+      const junk = detectJunkShells(v, meshCfg)
       if (junk.length) {
         const base = meshIssue ?? { hasIssue: false, badTriangles: [], globallyInverted: false, regions: [] }
         const regions = base.regions.slice()
@@ -562,7 +565,7 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
         if (dom && dom.parentNode) dom.parentNode.removeChild(dom)
       }
     }
-  }, [file, height, meshCfg.vertexMergeMm, meshCfg.anomalyThreshold])
+  }, [file, height, meshCfg.vertexMergeMm, meshCfg.anomalyThreshold, meshCfg.junkEnabled, meshCfg.junkTriPct, meshCfg.junkSizePct])
 
   // 번호 클릭 시 해당 결함 부위를 미리보기 화면에서 크게(10배 이상) 확대
   const focusRegion = (no: number) => {
