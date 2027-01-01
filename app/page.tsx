@@ -828,6 +828,8 @@ export default function Home() {
   const [taxBizItem, setTaxBizItem]   = useState('')
   const [taxEmail, setTaxEmail]       = useState('')
   const [taxLicenseFile, setTaxLicenseFile] = useState<File|null>(null)
+  // 세금계산서 입력 방식: 직접 입력(form) 또는 사업자등록증 파일 업로드(file)
+  const [taxMode, setTaxMode] = useState<'form'|'file'>('form')
   const [showPrivacyBox, setShowPrivacyBox]     = useState(false)
   const [showMarketingBox, setShowMarketingBox] = useState(false)
   const [agreeRefund, setAgreeRefund] = useState(false)
@@ -945,8 +947,14 @@ export default function Home() {
     if ((receiptType==='cash_income' || receiptType==='cash_expense') && !cashNumber.trim()) {
       alert(receiptType==='cash_income' ? '현금영수증 발급용 휴대폰번호를 입력해 주세요.' : '현금영수증 발급용 사업자등록번호를 입력해 주세요.'); return
     }
-    if (receiptType==='tax' && (!taxBizNo.trim()||!taxCompany.trim()||!taxCeo.trim()||!taxAddr.trim()||!taxBizType.trim()||!taxBizItem.trim()||!taxEmail.trim())) {
-      alert('세금계산서 발행 정보를 모두 입력해 주세요.'); return
+    if (receiptType==='tax') {
+      if (taxMode==='file') {
+        if (!taxLicenseFile) { alert('사업자등록증 파일을 첨부하거나 "직접 입력"을 선택해 주세요.'); return }
+      } else {
+        if (!taxBizNo.trim()||!taxCompany.trim()||!taxCeo.trim()||!taxAddr.trim()||!taxBizType.trim()||!taxBizItem.trim()||!taxEmail.trim()) {
+          alert('세금계산서 발행 정보를 모두 입력해 주세요. (또는 "사업자등록증 파일 업로드"를 선택해 첨부)'); return
+        }
+      }
     }
     const closedItem = items.find(it => methodClosed(it.method))
     if (closedItem) { alert(`현재 ${METHODS[closedItem.method]?.label || closedItem.method} 방식은 작업량이 많아 접수가 마감되었습니다. 다른 방식을 선택하시거나 잠시 후 다시 시도해 주세요.`); return }
@@ -1084,7 +1092,7 @@ export default function Home() {
           담당자 검토 후 <b>1~2 영업일 이내</b> 최종 견적을 안내드립니다.<br/>
           <span style={{fontSize:13,color:'#9ca3af'}}>견적 번호: {done}</span>
         </p>
-        <button style={S.sBtn} onClick={()=>{setDone(null);setStep(1);setCustomer({name:'',email:'',company:'',phone:'',address:'',addressDetail:''});setItems([]);setAgreePrivacy(false);setAgreeMarketing(false);setReceiptType('none');setCashNumber('');setTaxBizNo('');setTaxCompany('');setTaxCeo('');setTaxAddr('');setTaxBizType('');setTaxBizItem('');setTaxEmail('');setTaxLicenseFile(null)}}>새 견적 요청</button>
+        <button style={S.sBtn} onClick={()=>{setDone(null);setStep(1);setCustomer({name:'',email:'',company:'',phone:'',address:'',addressDetail:''});setItems([]);setAgreePrivacy(false);setAgreeMarketing(false);setReceiptType('none');setCashNumber('');setTaxBizNo('');setTaxCompany('');setTaxCeo('');setTaxAddr('');setTaxBizType('');setTaxBizItem('');setTaxEmail('');setTaxLicenseFile(null);setTaxMode('form')}}>새 견적 요청</button>
       </div></div>
     </div>
   )
@@ -1236,9 +1244,20 @@ export default function Home() {
               )}
 
               {receiptType==='tax' && (
-                <div style={{margin:'10px 0 0 25px',padding:'12px 14px',background:'#f9fafb',borderRadius:8,display:'grid',gap:8}}>
-                  <div style={{fontSize:12,color:'#6b7280',marginBottom:2}}>입력해 주시면 별도 연락 없이 발행해 드립니다.</div>
-                  {([
+                <div style={{margin:'10px 0 0 25px',padding:'12px 14px',background:'#f9fafb',borderRadius:8,display:'grid',gap:10}}>
+                  <div style={{fontSize:12,color:'#6b7280'}}>아래 중 한 가지 방법으로 진행해 주세요. 별도 연락 없이 발행해 드립니다.</div>
+                  <div style={{display:'flex',gap:16,fontSize:13}}>
+                    <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer'}}>
+                      <input type="radio" name="taxMode" checked={taxMode==='form'} onChange={()=>setTaxMode('form')} style={{accentColor:'#2563eb'}}/>
+                      <span>직접 입력</span>
+                    </label>
+                    <label style={{display:'flex',alignItems:'center',gap:6,cursor:'pointer'}}>
+                      <input type="radio" name="taxMode" checked={taxMode==='file'} onChange={()=>setTaxMode('file')} style={{accentColor:'#2563eb'}}/>
+                      <span>사업자등록증 파일 업로드</span>
+                    </label>
+                  </div>
+
+                  {taxMode==='form' && (([
                     ['사업자등록번호', taxBizNo, setTaxBizNo, '숫자 10자리'],
                     ['상호(사업자명)', taxCompany, setTaxCompany, '사업자등록증상 상호'],
                     ['대표자명', taxCeo, setTaxCeo, ''],
@@ -1252,13 +1271,18 @@ export default function Home() {
                       <input value={val} onChange={e=>setter(e.target.value)} placeholder={ph}
                         style={{width:'100%',padding:'9px 11px',border:'1px solid #d1d5db',borderRadius:7,fontSize:13}}/>
                     </div>
-                  ))}
-                  <div>
-                    <label style={{display:'block',fontSize:12,color:'#6b7280',marginBottom:4}}>사업자등록증 사본 <span style={{color:'#9ca3af'}}>(선택 · 이미지 또는 PDF)</span></label>
-                    <input type="file" accept="image/*,.pdf" onChange={e=>setTaxLicenseFile(e.target.files?.[0]||null)}
-                      style={{fontSize:12,width:'100%'}}/>
-                    {taxLicenseFile && <div style={{fontSize:12,color:'#16a34a',marginTop:4}}>첨부됨: {taxLicenseFile.name}</div>}
-                  </div>
+                  )))}
+
+                  {taxMode==='file' && (
+                    <div>
+                      <label style={{display:'block',fontSize:12,color:'#6b7280',marginBottom:4}}>사업자등록증 사본 <span style={{color:'#9ca3af'}}>(이미지 또는 PDF)</span></label>
+                      <input type="file" accept="image/*,.pdf" onChange={e=>setTaxLicenseFile(e.target.files?.[0]||null)}
+                        style={{fontSize:12,width:'100%'}}/>
+                      {taxLicenseFile
+                        ? <div style={{fontSize:12,color:'#16a34a',marginTop:4}}>첨부됨: {taxLicenseFile.name}</div>
+                        : <div style={{fontSize:12,color:'#9ca3af',marginTop:4}}>사업자등록증을 첨부하시면 위 정보 입력은 생략하셔도 됩니다.</div>}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
