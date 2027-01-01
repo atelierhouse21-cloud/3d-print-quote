@@ -645,6 +645,15 @@ export default function AdminPage() {
     })()
   }, [authed, quotes])
 
+  // 배송비 구간표·무료기준을 마운트 시 로딩 — 견적 상세의 배송비 계산이
+  // (설정 탭을 열지 않아도) 고객 화면·이메일과 동일한 실제 설정값을 쓰도록 보장.
+  useEffect(() => {
+    fetch(`/api/settings?key=shipping_tiers&t=${Date.now()}`, { cache: 'no-store' })
+      .then(r => r.json())
+      .then(raw => { setShipTiers(normalizeShippingTiers(raw)); setFreeThreshold(freeShipThreshold(raw)) })
+      .catch(() => {})
+  }, [])
+
   const loadSettings = async () => {
     try {
       const res  = await fetch('/api/settings')
