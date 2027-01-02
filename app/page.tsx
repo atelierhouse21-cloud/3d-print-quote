@@ -4,6 +4,7 @@ import { useState, useRef, useEffect } from 'react'
 import { parseStlToTriangleSoup } from '@/lib/stl'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { METHODS, calcDays, krw, calcPriceV2, calcPriceFDM, normalizeSettings, defaultSettings, defaultMethodCfg, RETENTION_MONTHS, priceBreakdown, SHIPPING_FEE, shippingForWeight, normalizeShippingTiers, freeShipThreshold, DEFAULT_MESH_CHECK, normalizeMeshCheck } from '@/lib/constants'
+import { detectProximityIssues } from '@/lib/mesh-proximity'
 import type { PrintOptions, MethodCfg, MaterialCfg, QualityCfg, ShippingTier, MeshCheckCfg } from '@/lib/constants'
 import { parseStepToTriangleSoup } from '@/lib/occt'
 
@@ -157,7 +158,22 @@ function signedVolumeMm3(v: Float32Array): number {
 // globallyInverted는 특정 위치가 아니라 모델 전체 방향이 반전된 경우라, 위치 표시 대신
 // 앞/뒷면을 다른 색으로 렌더링해서 "전체가 뒤집혔다"는 것 자체를 보여준다.
 // 결함 영역(번호 안내용): 인접한 문제 삼각형들을 한 덩어리로 묶고 원인을 표시.
-type MeshRegion = { no: number; reason: 'hole'|'flip'|'debris'; count: number; tris: number[] }
+type MeshRegion = { no: number; reason: 'hole'|'flip'|'debris'|'overlap'|'gap'; count: number; tris: number[] }
+
+// 주어진 삼각형 목록을 정점 공유 기준으로 연결 덩어리(영역)로 묶는다.
+function groupConnectedTris(v: Float32Array, tris: number[], mergeMm: number): number[][] {
+  if (!tris.length) return []
+  const q = 1 / Math.max(mergeMm, 1e-4)
+  const idMap = new Map<string, number>(); let next = 0
+  const gid = (i: number) => { const k = `${Math.round(v[i]*q)},${Math.round(v[i+1]*q)},${Math.round(v[i+2]*q)}`; let x = idMap.get(k); if (x === undefined) { x = next++; idMap.set(k, x) } return x }
+  const parent = new Map<number, number>(); tris.forEach(t => parent.set(t, t))
+  const find = (x: number): number => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; while (parent.get(x) !== r) { const nx = parent.get(x)!; parent.set(x, r); x = nx } return r }
+  const firstForVid = new Map<number, number>()
+  for (const t of tris) { const i=t*9; for (const c of [i,i+3,i+6]) { const vd=gid(c); const p=firstForVid.get(vd); if(p===undefined)firstForVid.set(vd,t); else { const ra=find(p),rb=find(t); if(ra!==rb)parent.set(ra,rb) } } }
+  const groups = new Map<number, number[]>()
+  for (const t of tris) { const r=find(t); const g=groups.get(r); if(g)g.push(t); else groups.set(r,[t]) }
+  return Array.from(groups.values())
+}
 type MeshIssue = { hasIssue: boolean; badTriangles: number[]; globallyInverted: boolean; regions: MeshRegion[] }
 
 // 미세 부스러기(잡티 셸) 감지: 본체와 분리된 아주 작은 덩어리들의 삼각형 목록을 반환.
@@ -323,25 +339,41 @@ function computeMeshWarnings(v: Float32Array, geometry: any, meshCfg: MeshCheckC
     if (meshIssue.hasIssue) warnings.push('mesh')
   } catch { meshIssue = null }
   if (detectThinWalls(geometry, v)) warnings.push('thin')
-  // 미세 부스러기(잡티 셸): 개체수에서는 무시하되, 고객에게 번호로 시각 안내.
-  // 자동견적 흐름은 유지하기 위해 'mesh' 경고(=담당자 견적 전환)는 추가하지 않고 표시용으로만 반영.
+
+  // 아래 항목(겹침·간격·부스러기)은 고객에게 번호로 시각 안내만 하고,
+  // 자동견적 흐름 유지를 위해 'mesh' 경고(=담당자 견적 전환)는 추가하지 않는다.
+  const addRegions = (groups: number[][], reason: MeshRegion['reason']) => {
+    const base = meshIssue ?? { hasIssue: false, badTriangles: [], globallyInverted: false, regions: [] }
+    if (base.globallyInverted || !groups.length) return
+    const regions = base.regions.slice()
+    let badTriangles = base.badTriangles.slice()
+    groups.sort((a, b) => b.length - a.length)
+    for (const tris of groups) {
+      if (regions.length >= 12) break
+      regions.push({ no: regions.length + 1, reason, count: tris.length, tris })
+      badTriangles = badTriangles.concat(tris)
+    }
+    meshIssue = { hasIssue: true, badTriangles, globallyInverted: false, regions }
+  }
+
+  // 서피스 겹침(자기교차) · 좁은 간격(간섭) 감지
   try {
-    if (!meshIssue || !meshIssue.globallyInverted) {
-      const junk = detectJunkShells(v, meshCfg)
-      if (junk.length) {
-        const base = meshIssue ?? { hasIssue: false, badTriangles: [], globallyInverted: false, regions: [] }
-        const regions = base.regions.slice()
-        let badTriangles = base.badTriangles.slice()
-        junk.sort((a, b) => b.length - a.length)
-        for (const tris of junk) {
-          if (regions.length >= 8) break
-          regions.push({ no: regions.length + 1, reason: 'debris', count: tris.length, tris })
-          badTriangles = badTriangles.concat(tris)
-        }
-        meshIssue = { hasIssue: true, badTriangles, globallyInverted: false, regions }
-      }
+    if ((!meshIssue || !meshIssue.globallyInverted) && (meshCfg.overlapEnabled || meshCfg.gapEnabled)) {
+      const { overlap, gap } = detectProximityIssues(v, {
+        gapMinMm: meshCfg.gapMinMm, overlapEnabled: meshCfg.overlapEnabled,
+        gapEnabled: meshCfg.gapEnabled, vertexMergeMm: meshCfg.vertexMergeMm,
+      })
+      if (overlap.length) addRegions(groupConnectedTris(v, overlap, meshCfg.vertexMergeMm), 'overlap')
+      if (gap.length) addRegions(groupConnectedTris(v, gap, meshCfg.vertexMergeMm), 'gap')
     }
   } catch {}
+
+  // 미세 부스러기(잡티 셸)
+  try {
+    const junk = detectJunkShells(v, meshCfg)
+    if (junk.length) addRegions(junk, 'debris')
+  } catch {}
+
   return { warnings, meshIssue }
 }
 
@@ -565,7 +597,7 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
         if (dom && dom.parentNode) dom.parentNode.removeChild(dom)
       }
     }
-  }, [file, height, meshCfg.vertexMergeMm, meshCfg.anomalyThreshold, meshCfg.junkEnabled, meshCfg.junkTriPct, meshCfg.junkSizePct])
+  }, [file, height, meshCfg.vertexMergeMm, meshCfg.anomalyThreshold, meshCfg.junkEnabled, meshCfg.junkTriPct, meshCfg.junkSizePct, meshCfg.overlapEnabled, meshCfg.gapEnabled, meshCfg.gapMinMm])
 
   // 번호 클릭 시 해당 결함 부위를 미리보기 화면에서 크게(10배 이상) 확대
   const focusRegion = (no: number) => {
@@ -641,12 +673,21 @@ function STLViewer({ file, onAnalyzed, height=240, meshCfg=DEFAULT_MESH_CHECK }:
                       border:'1px solid '+(activeRegion===r.no?'#ef4444':'#fecaca'), borderRadius:8, padding:6}}>
                     <span style={{flexShrink:0,width:22,height:22,borderRadius:'50%',background:'#ef4444',color:'#fff',fontWeight:800,fontSize:12,display:'flex',alignItems:'center',justifyContent:'center'}}>{r.no}</span>
                     <span style={{flex:1}}>
-                      <span style={{display:'block',fontWeight:700,marginBottom:1}}>{r.reason === 'flip' ? '뒤집힌 면 / 비정상 위상' : r.reason === 'debris' ? '미세 부스러기 (떨어진 작은 조각)' : '구멍(열린 경계)'}</span>
+                      <span style={{display:'block',fontWeight:700,marginBottom:1}}>{
+                        r.reason === 'flip' ? '뒤집힌 면 / 비정상 위상'
+                        : r.reason === 'debris' ? '미세 부스러기 (떨어진 작은 조각)'
+                        : r.reason === 'overlap' ? '서피스 겹침 (면 교차)'
+                        : r.reason === 'gap' ? '좁은 간격 (출력 간섭)'
+                        : '구멍(열린 경계)'}</span>
                       <span style={{color:'#9f1239'}}>
                         {r.reason === 'flip'
                           ? '면 방향이 반대이거나 면이 겹쳐 있어, 슬라이서가 안/밖을 잘못 인식해 출력 오류가 날 수 있습니다.'
                           : r.reason === 'debris'
                           ? '본체와 분리된 아주 작은 파편입니다. 출력 전 제거가 필요하며, 의도된 부품이라면 요청사항에 적어 주세요.'
+                          : r.reason === 'overlap'
+                          ? '면이 서로 뚫고 지나가거나 겹쳐 있습니다. 합치기(boolean) 처리가 필요할 수 있습니다.'
+                          : r.reason === 'gap'
+                          ? '마주 보는 면 사이 간격이 너무 좁아, 출력 시 서로 붙어버릴 수 있습니다.'
                           : '면이 닫히지 않은 열린 경계입니다. 출력 시 형상이 새거나 결손이 생길 수 있습니다.'}
                       </span>
                       <span style={{display:'block',color:'#ef4444',fontSize:10,fontWeight:700,marginTop:2}}>클릭하면 확대 ↗</span>

@@ -321,18 +321,33 @@ export const ACTIVE_STATUSES = ['pending', 'approved', 'payment_confirmed', 'pri
 // junkTriPct: 전체 삼각형 수 대비 이 %'미만'이고  (예: 1 → 1% 미만)
 // junkSizePct: 가장 큰 덩어리 크기 대비 이 %'미만'인 덩어리를  (예: 5 → 5% 미만)
 //   "미세 부스러기"로 판정한다. 두 조건을 모두 만족해야 함. 값을 키우면 더 큰 조각까지 부스러기로 본다.
-export type MeshCheckCfg = { vertexMergeMm: number; anomalyThreshold: number; junkEnabled: boolean; junkTriPct: number; junkSizePct: number }
-export const DEFAULT_MESH_CHECK: MeshCheckCfg = { vertexMergeMm: 0.01, anomalyThreshold: 2, junkEnabled: true, junkTriPct: 1, junkSizePct: 5 }
+// overlapEnabled: 서피스 겹침(자기교차) 감지 on/off.
+// gapEnabled: 좁은 간격(서피스 간 간섭) 감지 on/off.
+// gapMinMm: 마주 보는 두 면 사이 거리가 이 값(mm) 미만이면 "출력이 붙어버릴 수 있는 좁은 간격"으로 본다.
+export type MeshCheckCfg = {
+  vertexMergeMm: number; anomalyThreshold: number;
+  junkEnabled: boolean; junkTriPct: number; junkSizePct: number;
+  overlapEnabled: boolean; gapEnabled: boolean; gapMinMm: number;
+}
+export const DEFAULT_MESH_CHECK: MeshCheckCfg = {
+  vertexMergeMm: 0.01, anomalyThreshold: 2,
+  junkEnabled: true, junkTriPct: 1, junkSizePct: 5,
+  overlapEnabled: true, gapEnabled: true, gapMinMm: 0.8,
+}
 export function normalizeMeshCheck(raw: any): MeshCheckCfg {
   const v = Number(raw?.vertexMergeMm)
   const t = Number(raw?.anomalyThreshold)
   const jt = Number(raw?.junkTriPct)
   const js = Number(raw?.junkSizePct)
+  const gm = Number(raw?.gapMinMm)
   return {
     vertexMergeMm: (isFinite(v) && v > 0) ? v : DEFAULT_MESH_CHECK.vertexMergeMm,
     anomalyThreshold: (isFinite(t) && t >= 0) ? Math.round(t) : DEFAULT_MESH_CHECK.anomalyThreshold,
     junkEnabled: raw?.junkEnabled === undefined ? DEFAULT_MESH_CHECK.junkEnabled : raw.junkEnabled !== false,
     junkTriPct: (isFinite(jt) && jt > 0) ? jt : DEFAULT_MESH_CHECK.junkTriPct,
     junkSizePct: (isFinite(js) && js > 0) ? js : DEFAULT_MESH_CHECK.junkSizePct,
+    overlapEnabled: raw?.overlapEnabled === undefined ? DEFAULT_MESH_CHECK.overlapEnabled : raw.overlapEnabled !== false,
+    gapEnabled: raw?.gapEnabled === undefined ? DEFAULT_MESH_CHECK.gapEnabled : raw.gapEnabled !== false,
+    gapMinMm: (isFinite(gm) && gm > 0) ? gm : DEFAULT_MESH_CHECK.gapMinMm,
   }
 }

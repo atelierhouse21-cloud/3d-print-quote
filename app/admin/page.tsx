@@ -698,6 +698,7 @@ export default function AdminPage() {
     if (!meshCfg.vertexMergeMm || meshCfg.vertexMergeMm <= 0) { alert('메시 이상 감지: 정점 병합 오차 범위를 0보다 크게 입력하세요.'); return }
     if (meshCfg.anomalyThreshold < 0) { alert('메시 이상 감지: 이상 변 임계값을 0 이상으로 입력하세요.'); return }
     if (meshCfg.junkEnabled && (meshCfg.junkTriPct <= 0 || meshCfg.junkSizePct <= 0)) { alert('미세 부스러기 감지: 삼각형/크기 비율 임계값을 0보다 크게 입력하세요.'); return }
+    if (meshCfg.gapEnabled && meshCfg.gapMinMm <= 0) { alert('좁은 간격 감지: 최소 간격(mm)을 0보다 크게 입력하세요.'); return }
 
     if (!confirm('설정을 저장하시겠습니까?')) return
     setSavingSettings(true)
@@ -1662,6 +1663,31 @@ export default function AdminPage() {
                       전체 삼각형 수 대비 <b>삼각형 비율</b> 미만 &quot;이고&quot; 가장 큰 덩어리 대비 <b>크기 비율</b> 미만인 분리 조각을
                       미세 부스러기로 보고 고객에게 번호로 안내합니다(자동 견적은 그대로 진행). <b>값을 키우면</b> 더 큰 조각까지
                       부스러기로 잡습니다. 기본값은 삼각형 1% · 크기 5%입니다.
+                    </p>
+                  </div>
+                  <div style={{ borderTop:'1px dashed #e5e7eb', paddingTop:14 }}>
+                    <label style={{ display:'flex', alignItems:'center', gap:8, cursor:'pointer', marginBottom:8 }}>
+                      <input type="checkbox" checked={meshCfg.overlapEnabled}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, overlapEnabled: e.target.checked })); setSettingsDirty(true) }}
+                        style={{ width:16, height:16, cursor:'pointer' }} />
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af' }}>서피스 겹침(면 교차) 감지 사용</span>
+                    </label>
+                    <label style={{ display:'flex', alignItems:'center', gap:8, cursor:'pointer', marginBottom:8 }}>
+                      <input type="checkbox" checked={meshCfg.gapEnabled}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, gapEnabled: e.target.checked })); setSettingsDirty(true) }}
+                        style={{ width:16, height:16, cursor:'pointer' }} />
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af' }}>좁은 간격(출력 간섭) 감지 사용</span>
+                    </label>
+                    <div style={{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap', opacity: meshCfg.gapEnabled ? 1 : 0.45 }}>
+                      <span style={{ fontSize:13, fontWeight:700, color:'#1e40af', width:150 }}>최소 간격</span>
+                      <input type="number" step="0.1" min={0.1} disabled={!meshCfg.gapEnabled} value={meshCfg.gapMinMm}
+                        onChange={e => { setMeshCfg(prev => ({ ...prev, gapMinMm: parseFloat(e.target.value) || 0 })); setSettingsDirty(true) }}
+                        style={{ width:100, padding:'8px 10px', border:'1px solid #d1d5db', borderRadius:8, fontSize:14, fontWeight:700, textAlign:'center' as const }} />
+                      <span style={{ fontSize:12, color:'#374151' }}>mm 미만이면 간섭으로 표시</span>
+                    </div>
+                    <p style={{ fontSize:11, color:'#6b7280', margin:'6px 0 0' }}>
+                      서로 마주 보는 두 면 사이 거리가 이 값보다 좁으면 &quot;출력 시 붙어버릴 수 있는 간섭&quot;으로 고객에게 번호로 안내합니다
+                      (자동 견적은 그대로 진행). 겹침·간격 감지는 참고용 근사이며, 대용량 메시(약 12만 삼각형 초과)에서는 성능상 생략됩니다. 기본값은 0.8mm입니다.
                     </p>
                   </div>
                   <button onClick={() => { setMeshCfg({ ...DEFAULT_MESH_CHECK }); setSettingsDirty(true) }}
